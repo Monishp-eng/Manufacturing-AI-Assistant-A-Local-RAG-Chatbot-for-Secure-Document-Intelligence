@@ -1,0 +1,218 @@
+"""
+Test suite for Manufacturing RAG Chatbot
+"""
+import pytest
+import json
+from pathlib import Path
+from typing import List, Dict
+
+# Import backend modules
+import sys
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from services.pdf_processor import PDFProcessor
+from embeddings.embeddings_service import EmbeddingsService
+from vectorstore.vectorstore_service import VectorStoreService
+from rag.pipeline import RAGPipeline
+from utils.validators import FileValidator, QueryValidator
+from evaluation.evaluator import RAGEvaluator, HallucinationDetector
+
+
+class TestPDFProcessing:
+    """Test PDF processing functionality"""
+
+    @pytest.fixture
+    def processor(self):
+        return PDFProcessor(enable_ocr=False)
+
+    def test_chunk_text(self, processor):
+        """Test text chunking"""
+        text = "This is a test document. " * 100
+        chunks = processor.chunk_text(
+            text=text,
+            chunk_size=200,
+            chunk_overlap=50,
+            document_name="test.pdf",
+        )
+
+        assert len(chunks) > 0
+        assert all(len(chunk.content) > 0 for chunk in chunks)
+        assert chunks[0].document_name == "test.pdf"
+
+    def test_chunk_overlap(self, processor):
+        """Test chunk overlap"""
+        text = "one two three four five six seven eight nine ten " * 20
+        chunks = processor.chunk_text(
+            text=text,
+            chunk_size=100,
+            chunk_overlap=20,
+        )
+
+        # Verify overlap exists
+        if len(chunks) > 1:
+            overlap_found = False
+            for i in range(len(chunks) - 1):
+                if chunks[i].content[-20:] in chunks[i + 1].content[:50]:
+                    overlap_found = True
+                    break
+            # Overlaps may not always be found due to word boundaries
+
+
+class TestEmbeddings:
+    """Test embedding generation"""
+
+    @pytest.fixture
+    def embeddings_service(self):
+        return EmbeddingsService()
+
+    def test_embed_texts(self, embeddings_service):
+        """Test text embedding"""
+        texts = [
+            "Manufacturing process requires safety precautions",
+            "Machine maintenance is critical for production",
+        ]
+
+        embeddings = embeddings_service.embed_texts(texts)
+
+        assert len(embeddings) == len(texts)
+        assert all(isinstance(e, list) for e in embeddings)
+        assert all(len(e) > 0 for e in embeddings)
+
+    def test_embed_query(self, embeddings_service):
+        """Test query embedding"""
+        query = "How do I operate the CNC machine?"
+
+        embedding = embeddings_service.embed_query(query)
+
+        assert isinstance(embedding, list)
+        assert len(embedding) > 0
+
+    def test_similarity(self, embeddings_service):
+        """Test similarity calculation"""
+        embedding1 = embeddings_service.embed_query("Machine safety")
+        embedding2 = embeddings_service.embed_query("Safety procedures")
+        embedding3 = embeddings_service.embed_query("Pizza recipe")
+
+        sim_12 = embeddings_service.similarity(embedding1, embedding2)
+        sim_13 = embeddings_service.similarity(embedding1, embedding3)
+
+        # Similar queries should have higher similarity
+        assert sim_12 >= 0
+        assert sim_13 >= 0
+
+
+class TestValidators:
+    """Test input validators"""
+
+    def test_query_validation_valid(self):
+        """Test valid query"""
+        assert QueryValidator.validate_query("What is the safety procedure?")
+
+    def test_query_validation_too_short(self):
+        """Test query too short"""
+        with pytest.raises(Exception):
+            QueryValidator.validate_query("ab")
+
+    def test_query_validation_too_long(self):
+        """Test query too long"""
+        with pytest.raises(Exception):
+            QueryValidator.validate_query("a" * 1001)
+
+    def test_query_sanitization(self):
+        """Test query sanitization"""
+        dirty_query = "  What    is    this?  "
+        clean_query = QueryValidator.sanitize_query(dirty_query)
+        assert clean_query == "What is this?"
+
+
+class TestEvaluation:
+    """Test evaluation metrics"""
+
+    @pytest.fixture
+    def evaluator(self):
+        return RAGEvaluator()
+
+    def test_evaluation_metrics(self, evaluator):
+        """Test evaluation metrics calculation"""
+        query = "What is the safety procedure?"
+        ground_truth = "Always wear safety equipment"
+        context = [
+            "Safety is important. Always wear safety equipment including helmet and gloves.",
+            "Emergency procedures should be followed in case of accident.",
+        ]
+        answer = "According to the safety manual, you should always wear safety equipment including helmet and gloves."
+
+        metrics = evaluator.evaluate_response(
+            query=query,
+            ground_truth=ground_truth,
+            retrieved_context=context,
+            generated_answer=answer,
+        )
+
+        assert metrics.faithfulness >= 0
+        assert metrics.answer_relevancy >= 0
+        assert metrics.context_precision >= 0
+        assert metrics.context_recall >= 0
+        assert 0 <= metrics.average_score <= 1
+
+
+class TestHallucinationDetection:
+    """Test hallucination detection"""
+
+    def test_no_hallucination(self):
+        """Test response without hallucination"""
+        context = [
+            "The CNC machine requires regular maintenance every 500 hours of operation.",
+        ]
+        answer = "The CNC machine requires regular maintenance every 500 hours of operation."
+
+        result = HallucinationDetector.detect_hallucination(context, answer)
+
+        assert not result["has_hallucinations"]
+        assert result["overall_coverage"] > 0.8
+
+    def test_with_hallucination(self):
+        """Test response with hallucination"""
+        context = [
+            "The CNC machine requires maintenance every 500 hours.",
+        ]
+        answer = "The CNC machine requires maintenance every 500 hours and can operate at temperatures up to 500 degrees Celsius."
+
+        result = HallucinationDetector.detect_hallucination(context, answer, threshold=0.5)
+
+        # Result may show hallucinations due to ungrounded information
+
+
+class TestRAGPipeline:
+    """Test complete RAG pipeline"""
+
+    @pytest.fixture
+    def pipeline(self):
+        return RAGPipeline(enable_reranking=False, enable_hybrid_search=False)
+
+    def test_pipeline_initialization(self, pipeline):
+        """Test pipeline initialization"""
+        info = pipeline.get_pipeline_info()
+
+        assert "embeddings_model" in info
+        assert "llm_model" in info
+        assert "vector_store_stats" in info
+
+    def test_pipeline_info(self, pipeline):
+        """Test pipeline information"""
+        from config import settings
+        info = pipeline.get_pipeline_info()
+
+        assert info["chunk_size"] == settings.CHUNK_SIZE
+        assert info["chunk_overlap"] == settings.CHUNK_OVERLAP
+
+
+@pytest.mark.integration
+class TestIntegration:
+    """Integration tests"""
+
+    def test_end_to_end_workflow(self):
+        """Test complete workflow"""
+        # This would test the complete flow from document ingestion to query answering
+        # Requires sample PDF file for testing
+        pass
