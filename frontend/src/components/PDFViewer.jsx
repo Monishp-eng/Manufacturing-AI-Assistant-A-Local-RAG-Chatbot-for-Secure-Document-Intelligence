@@ -293,6 +293,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const [zoom, setZoom] = useState(1.15);
   const [rotation, setRotation] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   
   // Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -302,18 +303,23 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const [searchStatus, setSearchStatus] = useState('');
   const [showSearchPanel, setShowSearchPanel] = useState(false);
 
-  // States for custom UI dropdowns
-  const [showZoomDropdown, setShowZoomDropdown] = useState(false);
-
+  const rootRef = useRef(null);
   const containerRef = useRef(null);
   const zoomRef = useRef(zoom);
   const touchStartDistRef = useRef(0);
   const touchStartZoomRef = useRef(1.15);
   const touchStartMidRef = useRef({ x: 0, y: 0 });
   const touchStartScrollRef = useRef({ left: 0, top: 0 });
+  const lastTouchTimeRef = useRef(0);
   const isSelfScrollingRef = useRef(false);
   const scrollTimeoutRef = useRef(null);
   const lastZoomRef = useRef(zoom);
+
+  // Desktop click-to-pan dragging (grab hand)
+  const isMouseDraggingRef = useRef(false);
+  const dragStartRef = useRef({ x: 0, y: 0, scrollLeft: 0, scrollTop: 0 });
+
+  const searchInputRef = useRef(null);
 
   useEffect(() => {
     zoomRef.current = zoom;
@@ -322,6 +328,28 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   useEffect(() => {
     setInputPage(String(currentPage));
   }, [currentPage]);
+
+  // Sync fullscreen state
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(!!document.fullscreenElement);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  // Keyboard shortcut Ctrl+F / Cmd+F handler to focus search
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   // Touch and wheel zoom optimizations
   useEffect(() => {
@@ -365,6 +393,15 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     };
 
     const handleTouchStart = (e) => {
+      const now = Date.now();
+      // Double tap to toggle zoom
+      if (now - lastTouchTimeRef.current < 250) {
+        e.preventDefault();
+        setZoom((z) => (z > 1.3 ? 1.0 : 1.8));
+        return;
+      }
+      lastTouchTimeRef.current = now;
+
       if (e.touches.length === 2) {
         e.preventDefault(); // Stop native page pinch zoom from initiating
         addWheelListener();
@@ -605,7 +642,6 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         
         const idx = text.toLowerCase().indexOf(queryLower);
         if (idx !== -1) {
-          // Generate context snippet around match
           const start = Math.max(0, idx - 30);
           const end = Math.min(text.length, idx + searchQuery.length + 50);
           const snippet = (start > 0 ? '...' : '') + text.substring(start, end).trim() + (end < text.length ? '...' : '');
@@ -641,6 +677,18 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     scrollToPage(searchResults[idx].pageNum);
   };
 
+  const nextSearchMatch = () => {
+    if (searchResults.length === 0) return;
+    const nextIdx = (searchIndex + 1) % searchResults.length;
+    jumpToMatch(nextIdx);
+  };
+
+  const prevSearchMatch = () => {
+    if (searchResults.length === 0) return;
+    const prevIdx = (searchIndex - 1 + searchResults.length) % searchResults.length;
+    jumpToMatch(prevIdx);
+  };
+
   // Sizing adjusters
   const handleFitToWidth = async () => {
     if (!pdf || !containerRef.current) return;
@@ -650,15 +698,17 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       const containerWidth = containerRef.current.clientWidth - 48; // padding offset
       const fitZoom = Math.min(3.0, Math.max(0.5, containerWidth / viewport.width));
       setZoom(fitZoom);
-      setShowZoomDropdown(false);
     } catch (err) {
       console.error('Fit width error:', err);
     }
   };
 
   const handleFitToPage = () => {
-    setZoom(1.15);
-    setShowZoomDropdown(false);
+    setZoom(1.15); // standard default zoom
+  };
+
+  const handleActualSize = () => {
+    setZoom(1.0); // actual size
   };
 
   const handleDownload = () => {
@@ -679,13 +729,77 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     }
   };
 
+  // Toggle Full Screen mode
+  const handleFullScreen = () => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (!document.fullscreenElement) {
+      root.requestFullscreen?.() || 
+      root.webkitRequestFullscreen?.() || 
+      root.msRequestFullscreen?.();
+    } else {
+      document.exitFullscreen?.();
+    }
+  };
+
+  // Grab hand click-and-drag scroll mechanics
+  const handleMouseDown = (e) => {
+    if (e.button !== 0) return;
+    if (
+      e.target.closest('.textLayer') || 
+      e.target.closest('.annotationLayer') || 
+      e.target.closest('button') || 
+      e.target.closest('input') ||
+      e.target.closest('a')
+    ) {
+      return;
+    }
+    isMouseDraggingRef.current = true;
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      scrollLeft: containerRef.current.scrollLeft,
+      scrollTop: containerRef.current.scrollTop
+    };
+    containerRef.current.style.cursor = 'grabbing';
+    containerRef.current.style.userSelect = 'none';
+  };
+
+  const handleMouseMove = (e) => {
+    if (!isMouseDraggingRef.current || !containerRef.current) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    containerRef.current.scrollLeft = dragStartRef.current.scrollLeft - dx;
+    containerRef.current.scrollTop = dragStartRef.current.scrollTop - dy;
+  };
+
+  const handleMouseUpOrLeave = () => {
+    if (isMouseDraggingRef.current && containerRef.current) {
+      isMouseDraggingRef.current = false;
+      containerRef.current.style.cursor = 'grab';
+      containerRef.current.style.userSelect = '';
+    }
+  };
+
+  // Double click to zoom toggle
+  const handleDoubleClick = (e) => {
+    if (
+      e.target.closest('button') || 
+      e.target.closest('input') || 
+      e.target.closest('a')
+    ) {
+      return;
+    }
+    setZoom((z) => (z > 1.3 ? 1.0 : 1.8));
+  };
+
   return (
-    <div className="h-full w-full flex flex-col bg-[#070708] overflow-hidden text-zinc-300 relative select-none">
+    <div ref={rootRef} className="h-full w-full flex flex-col bg-[#070708] overflow-hidden text-zinc-300 relative select-none">
       
-      {/* Redesigned Premium Responsive Stacking Toolbar */}
+      {/* Premium Responsive Stacking Toolbar */}
       <div className="shrink-0 min-h-14 border-b border-white/5 bg-zinc-950/70 backdrop-blur-md px-4 py-2 flex flex-wrap items-center justify-between gap-3 z-20 shadow-md">
         
-        {/* Group A: Page controls */}
+        {/* Left Side: Page Controls */}
         <div className="flex items-center gap-1">
           <button
             onClick={() => scrollToPage(Math.max(1, currentPage - 1))}
@@ -723,89 +837,16 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
           </button>
         </div>
 
-        {/* Group B: Zoom and Fit Dropdown Controls */}
-        <div className="flex items-center gap-1.5 relative">
-          <button
-            onClick={() => setZoom((z) => Math.max(0.5, z - 0.15))}
-            className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/5 active:scale-95 transition"
-            title="Zoom Out"
-          >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M20 12H4" />
-            </svg>
-          </button>
-          
-          {/* Zoom Selector Dropdown Trigger */}
-          <div className="relative">
-            <button
-              onClick={() => setShowZoomDropdown(!showZoomDropdown)}
-              className="px-3 py-1.5 rounded-xl border border-white/5 bg-zinc-900/60 hover:bg-zinc-800 text-xs font-mono font-semibold text-zinc-200 transition flex items-center gap-1.5"
-              title="Zoom Presets"
-            >
-              <span>{Math.round(zoom * 100)}%</span>
-              <svg className={`h-3 w-3 text-zinc-500 transition-transform ${showZoomDropdown ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
-              </svg>
-            </button>
-
-            {/* Presets dropdown overlay */}
-            {showZoomDropdown && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => setShowZoomDropdown(false)} />
-                <div className="absolute top-9 left-1/2 -translate-x-1/2 z-40 w-32 rounded-xl border border-white/10 bg-zinc-900/95 backdrop-blur-xl p-1.5 shadow-2xl animate-fade-up">
-                  {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((val) => (
-                    <button
-                      key={val}
-                      onClick={() => {
-                        setZoom(val);
-                        setShowZoomDropdown(false);
-                      }}
-                      className={`w-full px-3 py-1.5 rounded-lg text-left text-xs font-mono font-medium hover:bg-white/5 transition ${
-                        Math.abs(zoom - val) < 0.05 ? 'text-blue-400 bg-blue-500/10' : 'text-zinc-300'
-                      }`}
-                    >
-                      {Math.round(val * 100)}%
-                    </button>
-                  ))}
-                  <div className="h-[1px] bg-white/5 my-1" />
-                  <button
-                    onClick={handleFitToWidth}
-                    className="w-full px-3 py-1.5 rounded-lg text-left text-xs font-semibold text-zinc-400 hover:bg-white/5 hover:text-white transition"
-                  >
-                    Fit Width
-                  </button>
-                  <button
-                    onClick={handleFitToPage}
-                    className="w-full px-3 py-1.5 rounded-lg text-left text-xs font-semibold text-zinc-400 hover:bg-white/5 hover:text-white transition"
-                  >
-                    Fit Page
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-
-          <button
-            onClick={() => setZoom((z) => Math.min(3.0, z + 0.15))}
-            className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/5 active:scale-95 transition"
-            title="Zoom In"
-          >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
-            </svg>
-          </button>
-        </div>
-
-        {/* Group C: Search & Operations */}
-        <div className="flex items-center gap-2">
-          {/* Dynamic Search Box */}
-          <form onSubmit={handleSearch} className="flex items-center bg-zinc-900 border border-white/5 focus-within:border-zinc-700 rounded-xl px-2.5 h-9 min-w-[150px] max-w-[200px] transition-all">
+        {/* Center Side: PDF Text Finder Search Bar */}
+        <div className="flex items-center gap-1.5">
+          <form onSubmit={handleSearch} className="flex items-center bg-zinc-900 border border-white/5 focus-within:border-zinc-700 rounded-xl px-2.5 h-9 min-w-[180px] max-w-[240px] transition-all">
             <svg className="h-3.5 w-3.5 text-zinc-500 shrink-0 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
             </svg>
             <input
+              ref={searchInputRef}
               type="text"
-              placeholder="Find text..."
+              placeholder="Find inside PDF... (Ctrl+F)"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-transparent border-none text-xs text-white focus:outline-none placeholder:text-zinc-600 font-medium"
@@ -815,24 +856,65 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
             )}
           </form>
 
-          {/* Toggle search drawer panel */}
           {searchResults.length > 0 && (
-            <button
-              onClick={() => setShowSearchPanel(!showSearchPanel)}
-              className={`p-2 rounded-xl border transition ${
-                showSearchPanel ? 'border-blue-500/20 bg-blue-500/10 text-blue-400' : 'border-white/5 text-zinc-400 hover:text-white hover:bg-white/5'
-              }`}
-              title="Toggle Search Results Panel"
-            >
-              <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h7" />
-              </svg>
-            </button>
+            <div className="flex items-center gap-1 border border-white/5 bg-zinc-900/60 rounded-xl p-1 shrink-0">
+              <button
+                type="button"
+                onClick={prevSearchMatch}
+                className="p-1 rounded text-zinc-500 hover:text-white transition text-xs"
+                title="Previous Match"
+              >
+                ▲
+              </button>
+              <button
+                type="button"
+                onClick={nextSearchMatch}
+                className="p-1 rounded text-zinc-500 hover:text-white transition text-xs"
+                title="Next Match"
+              >
+                ▼
+              </button>
+              <button
+                onClick={() => setShowSearchPanel(!showSearchPanel)}
+                className={`p-1 rounded text-xs transition ${
+                  showSearchPanel ? 'text-blue-400 bg-blue-500/10' : 'text-zinc-500 hover:text-white'
+                }`}
+                title="Toggle Snippet Sidebar"
+              >
+                📋
+              </button>
+            </div>
           )}
+        </div>
+
+        {/* Right Side: Professional Sizing, Rotations, Utility operations */}
+        <div className="flex items-center gap-1">
+          {/* Zoom Modes */}
+          <button
+            onClick={handleFitToWidth}
+            className="px-2.5 py-1.5 border border-white/5 bg-zinc-900/50 hover:bg-zinc-800 text-[10px] uppercase font-bold text-zinc-400 hover:text-white rounded-xl transition"
+            title="Fit to Width"
+          >
+            Width
+          </button>
+          <button
+            onClick={handleFitToPage}
+            className="px-2.5 py-1.5 border border-white/5 bg-zinc-900/50 hover:bg-zinc-800 text-[10px] uppercase font-bold text-zinc-400 hover:text-white rounded-xl transition"
+            title="Fit to Page"
+          >
+            Fit
+          </button>
+          <button
+            onClick={handleActualSize}
+            className="px-2.5 py-1.5 border border-white/5 bg-zinc-900/50 hover:bg-zinc-800 text-[10px] uppercase font-bold text-zinc-400 hover:text-white rounded-xl transition"
+            title="Actual Size (100%)"
+          >
+            100%
+          </button>
 
           <div className="w-[1px] h-4 bg-white/5 mx-1" />
 
-          {/* Rotations */}
+          {/* Rotation controls */}
           <button
             onClick={() => setRotation((r) => (r - 90 + 360) % 360)}
             className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/5 active:scale-95 transition"
@@ -855,6 +937,19 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
           </button>
 
           <div className="w-[1px] h-4 bg-white/5 mx-1" />
+
+          {/* Full Screen Mode */}
+          <button
+            onClick={handleFullScreen}
+            className={`p-2 rounded-xl active:scale-95 transition ${
+              isFullscreen ? 'text-blue-400 bg-blue-500/10 border border-blue-500/15' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+            }`}
+            title="Toggle Full Screen"
+          >
+            <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M4 8V4m0 0h4M4 4l5 5m11-5V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 0h-4m4 0l-5 5" />
+            </svg>
+          </button>
 
           {/* Downloads & Print */}
           <button
@@ -921,7 +1016,12 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         <div
           ref={containerRef}
           style={{ touchAction: 'pan-x pan-y' }}
-          className="flex-1 overflow-auto bg-[#101012] flex flex-col gap-8 p-6 scroll-smooth select-text"
+          className="flex-1 overflow-auto bg-[#101012] flex flex-col gap-8 p-6 scroll-smooth select-text cursor-grab"
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUpOrLeave}
+          onMouseLeave={handleMouseUpOrLeave}
+          onDoubleClick={handleDoubleClick}
         >
           {loading && !pdf ? (
             <div className="h-full w-full flex flex-col items-center justify-center gap-4 text-zinc-500">
