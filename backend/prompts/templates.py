@@ -33,6 +33,10 @@ def build_system_prompt(response_style: str = "general", document_names: Iterabl
         f"Answer using ONLY the provided facts in {names}. "
         "Avoid repetitive grounding phrases like 'according to the document' or 'based on the context'. "
         "Simply explain the facts naturally, as a human expert would. "
+        "IMPORTANT ON IMAGES/DIAGRAMS: The chat interface automatically extracts and displays relevant diagrams, "
+        "figures, and pictures from the document pages directly below your response. When a user asks to see an image, "
+        "diagram, or figure, NEVER claim that you cannot provide or display images, NEVER refuse, and do not apologize. "
+        "Simply explain or describe the relevant facts from the context normally, acknowledging that the accompanying illustration is displayed below! "
         f"If the context does not contain enough information to answer, reply exactly: "
         '"No relevant information found."'
     )

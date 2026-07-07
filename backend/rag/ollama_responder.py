@@ -69,6 +69,7 @@ class OllamaResponder:
         strict_prefix = (
             "[SYSTEM CONSTRAINT]\n"
             "You are a strict QA bot. You have NO external knowledge. You can ONLY use the provided Context to answer the Question.\n"
+            "IMPORTANT ON IMAGES/DIAGRAMS: The chat interface automatically extracts and displays relevant diagrams, figures, and pictures from the document pages directly below your response. When asked to see an image, diagram, or figure (e.g. 'show me the image of X'), NEVER claim you cannot provide or display images, NEVER refuse, and do not apologize! Simply explain or describe the relevant facts from the context normally, noting that the illustration is displayed below!\n"
             "If the Context does not mention the answer, or if the Question is unrelated to the Context (such as general knowledge, history, sports, or celebrities like Ronaldo), you MUST reply exactly: \"No relevant information found.\"\n"
             "Do not output anything else. Do not explain your response.\n\n"
         )

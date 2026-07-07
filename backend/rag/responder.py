@@ -95,7 +95,15 @@ class GeminiResponder:
 
         sanitized_query = _sanitize_query(query)
 
+        image_guidance = (
+            "IMPORTANT ON IMAGES/DIAGRAMS: The UI automatically extracts and displays relevant diagrams, "
+            "figures, and pictures from the document pages directly below your response. When asked to see an image, "
+            "diagram, or figure, NEVER claim you cannot show/provide images, NEVER refuse, and do not apologize! "
+            "Simply explain or describe the relevant facts from the context normally, noting that the illustration is displayed below!\n\n"
+        )
+
         return (
+            f"{image_guidance}"
             f"{style_prompts.get(response_style, style_prompts['general'])}\n\n"
             f"{history_text}"
             f"Context:\n{context_text}\n\n"
