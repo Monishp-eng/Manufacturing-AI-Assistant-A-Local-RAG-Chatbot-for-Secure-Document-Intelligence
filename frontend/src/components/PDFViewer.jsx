@@ -253,7 +253,7 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery,
           {/* Annotation overlay layer */}
           <div
             ref={annotationLayerRef}
-            className="annotationLayer absolute inset-0 z-20 overflow-hidden"
+            className="annotationLayer absolute inset-0 z-25 overflow-hidden"
             style={{
               width: `${scaleWidth}px`,
               height: `${scaleHeight}px`,
@@ -288,12 +288,14 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const touchStartDistRef = useRef(0);
   const touchStartZoomRef = useRef(1.15);
   const isSelfScrollingRef = useRef(false);
+  const scrollTimeoutRef = useRef(null);
+  const lastZoomRef = useRef(zoom);
 
   useEffect(() => {
     zoomRef.current = zoom;
   }, [zoom]);
 
-  // Touch zoom and wheel zoom (Ctrl + scroll)
+  // Touch zoom and wheel zoom (Ctrl + scroll) with high performance passive/non-passive listener toggles
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -306,8 +308,38 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       }
     };
 
+    let hasWheel = false;
+
+    const addWheelListener = () => {
+      if (!hasWheel) {
+        container.addEventListener('wheel', handleWheel, { passive: false });
+        hasWheel = true;
+      }
+    };
+
+    const removeWheelListener = () => {
+      if (hasWheel) {
+        container.removeEventListener('wheel', handleWheel);
+        hasWheel = false;
+      }
+    };
+
+    // Attach key listener to detect Ctrl triggers
+    const handleKeyDown = (e) => {
+      if (e.key === 'Control' || e.ctrlKey) {
+        addWheelListener();
+      }
+    };
+
+    const handleKeyUp = (e) => {
+      if (e.key === 'Control') {
+        removeWheelListener();
+      }
+    };
+
     const handleTouchStart = (e) => {
       if (e.touches.length === 2) {
+        addWheelListener();
         const dist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
@@ -336,18 +368,22 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
 
     const handleTouchEnd = () => {
       touchStartDistRef.current = 0;
+      removeWheelListener();
     };
 
-    container.addEventListener('wheel', handleWheel, { passive: false });
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
     container.addEventListener('touchstart', handleTouchStart, { passive: false });
     container.addEventListener('touchmove', handleTouchMove, { passive: false });
     container.addEventListener('touchend', handleTouchEnd);
 
     return () => {
-      container.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
       container.removeEventListener('touchstart', handleTouchStart);
       container.removeEventListener('touchmove', handleTouchMove);
       container.removeEventListener('touchend', handleTouchEnd);
+      removeWheelListener();
     };
   }, []);
 
@@ -383,7 +419,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         // Let component mount, then scroll to the initial page
         setTimeout(() => {
           if (active) {
-            scrollToPage(initialPage || 1);
+            scrollToPage(initialPage || 1, true);
           }
         }, 100);
       } catch (err) {
@@ -429,25 +465,38 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   }, [initialPage, numPages]);
 
   // Scroll to a specific page
-  const scrollToPage = useCallback((pageNum) => {
+  const scrollToPage = useCallback((pageNum, instant = false) => {
     const pageElement = document.getElementById(`pdf-page-${pageNum}`);
     if (pageElement && containerRef.current) {
+      if (scrollTimeoutRef.current) {
+        clearTimeout(scrollTimeoutRef.current);
+      }
       isSelfScrollingRef.current = true;
-      pageElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      pageElement.scrollIntoView({ 
+        behavior: instant ? 'auto' : 'smooth', 
+        block: 'start' 
+      });
       setCurrentPage(pageNum);
-      // Reset self scrolling lock after animations complete
-      setTimeout(() => {
+      
+      scrollTimeoutRef.current = setTimeout(() => {
         isSelfScrollingRef.current = false;
-      }, 800);
+      }, instant ? 100 : 800);
     }
   }, []);
 
   const handlePageVisible = useCallback((pageNum) => {
-    // Only update indicator if we aren't performing an automated page-navigation scroll
     if (!isSelfScrollingRef.current) {
       setCurrentPage(pageNum);
     }
   }, []);
+
+  // Scroll anchoring: preserve active page centered when zoom scale changes
+  useEffect(() => {
+    if (pdf && zoom !== lastZoomRef.current) {
+      lastZoomRef.current = zoom;
+      scrollToPage(currentPage, true);
+    }
+  }, [zoom, pdf, currentPage, scrollToPage]);
 
   // Search indexing
   const handleSearch = async (e) => {
