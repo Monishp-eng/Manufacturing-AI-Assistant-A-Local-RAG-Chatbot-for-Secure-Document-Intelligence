@@ -237,39 +237,49 @@ export function MessageBubble({ message, onFocusSource, onRegenerate }) {
             )}
           </div>
 
-          {/* Automatically render page-extracted images inline inside the assistant bubble */}
+          {/* Automatically render only the single most related page-extracted diagram inline inside the assistant bubble */}
           {!isUser && Array.isArray(message.sources) && (
             (() => {
               const allImages = [];
-              message.sources.forEach(src => {
+              message.sources.forEach((src, srcIdx) => {
                 if (Array.isArray(src.images)) {
                   src.images.forEach(imgUrl => {
-                    if (!allImages.includes(imgUrl)) {
+                    if (!allImages.some(item => item.url === imgUrl)) {
+                      // Calculate relevance score: earlier RAG sources get higher base score
+                      let score = 100 - (srcIdx * 10);
+                      const text = `${src.excerpt || ''} ${src.section_title || ''}`.toLowerCase();
+                      if (text.includes('fig') || text.includes('diagram') || text.includes('shown') || text.includes('picture')) {
+                        score += 50;
+                      }
                       allImages.push({
                         url: imgUrl,
                         doc: src.document,
-                        page: src.page
+                        page: src.page,
+                        score: score
                       });
                     }
                   });
                 }
               });
               if (allImages.length === 0) return null;
+              
+              // Sort by relevance score and pick ONLY the single most related picture
+              allImages.sort((a, b) => b.score - a.score);
+              const bestImage = allImages[0];
+
               return (
-                <div className="my-4 space-y-3">
-                  {allImages.map((img, idx) => (
-                    <div key={idx} className="rounded-xl border border-white/5 bg-zinc-950/40 p-2.5 max-w-md animate-fade-up">
-                      <span className="text-[10px] font-mono text-zinc-500 mb-1.5 block">Extracted Diagram from {img.doc} (Page {img.page})</span>
-                      <div className="rounded-lg overflow-hidden border border-white/5 bg-zinc-900/10 flex justify-center">
-                        <img
-                          src={toApiUrl(img.url)}
-                          alt={`Extracted diagram on page ${img.page}`}
-                          className="max-h-[220px] object-contain w-auto select-none rounded"
-                          loading="lazy"
-                        />
-                      </div>
+                <div className="my-4">
+                  <div className="rounded-xl border border-white/5 bg-zinc-950/40 p-2.5 max-w-md animate-fade-up">
+                    <span className="text-[10px] font-mono text-zinc-500 mb-1.5 block">Most Relevant Diagram from {bestImage.doc} (Page {bestImage.page})</span>
+                    <div className="rounded-lg overflow-hidden border border-white/5 bg-zinc-900/10 flex justify-center">
+                      <img
+                        src={toApiUrl(bestImage.url)}
+                        alt={`Extracted diagram on page ${bestImage.page}`}
+                        className="max-h-[260px] object-contain w-auto select-none rounded"
+                        loading="lazy"
+                      />
                     </div>
-                  ))}
+                  </div>
                 </div>
               );
             })()
