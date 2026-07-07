@@ -288,8 +288,8 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, rotation, onVisible, appliedSe
 export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const [pdf, setPdf] = useState(null);
   const [numPages, setNumPages] = useState(0);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [inputPage, setInputPage] = useState('1');
+  const [currentPage, setCurrentPage] = useState(initialPage || 1);
+  const [inputPage, setInputPage] = useState(String(initialPage || 1));
   const [zoom, setZoom] = useState(1.15);
   const [rotation, setRotation] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -507,6 +507,8 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       setSearchStatus('');
       setRotation(0);
       setShowSearchPanel(false);
+      setCurrentPage(initialPage || 1);
+      setInputPage(String(initialPage || 1));
       try {
         const response = await fetch(pdfUrl);
         const buffer = await response.arrayBuffer();
