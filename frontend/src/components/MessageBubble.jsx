@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { useChatStore } from '../context/chatStore';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 
 function stripAssistantMetadata(content) {
   return content
@@ -204,7 +206,11 @@ export function MessageBubble({ message, onFocusSource, onRegenerate }) {
             ) : (
               <div className="space-y-4 px-1 py-1 text-left text-zinc-200">
                 <div className="prose-custom max-w-none">
-                  <ReactMarkdown components={mdComponents}>
+                  <ReactMarkdown
+                    components={mdComponents}
+                    remarkPlugins={[remarkMath]}
+                    rehypePlugins={[rehypeKatex]}
+                  >
                     {markdownContent}
                   </ReactMarkdown>
                   {/* Regenerate answer button */}
