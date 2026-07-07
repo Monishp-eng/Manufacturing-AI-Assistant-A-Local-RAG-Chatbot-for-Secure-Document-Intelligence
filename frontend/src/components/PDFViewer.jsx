@@ -1,9 +1,275 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 
 // Setup PDFJS worker CDN URL
 if (window.pdfjsLib) {
   window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
 }
+
+// Virtualized PDF Page component
+const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery, scrollToPage }) => {
+  const containerRef = useRef(null);
+  const canvasRef = useRef(null);
+  const textLayerRef = useRef(null);
+  const annotationLayerRef = useRef(null);
+  const renderTaskRef = useRef(null);
+  const textLayerTaskRef = useRef(null);
+
+  const [isVisible, setIsVisible] = useState(false);
+  const [pageWidth, setPageWidth] = useState(612); // Default US Letter width
+  const [pageHeight, setPageHeight] = useState(792); // Default US Letter height
+  const [isRendered, setIsRendered] = useState(false);
+
+  // Setup Intersection Observer to lazy load pages
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setIsVisible(true);
+            onVisible(pageNum);
+          } else {
+            setIsVisible(false);
+          }
+        });
+      },
+      {
+        root: null, // relative to viewport
+        rootMargin: '600px', // start pre-rendering pages 600px before they enter viewport
+        threshold: 0.1,
+      }
+    );
+
+    if (containerRef.current) {
+      observer.observe(containerRef.current);
+    }
+
+    return () => observer.disconnect();
+  }, [pageNum, onVisible]);
+
+  // Load page dimensions once to render precise placeholder skeleton size
+  useEffect(() => {
+    let active = true;
+    async function getDimensions() {
+      try {
+        const page = await pdf.getPage(pageNum);
+        const viewport = page.getViewport({ scale: 1 });
+        if (active) {
+          setPageWidth(viewport.width);
+          setPageHeight(viewport.height);
+        }
+      } catch (err) {
+        console.error(`Error loading page ${pageNum} dimensions:`, err);
+      }
+    }
+    getDimensions();
+    return () => {
+      active = false;
+    };
+  }, [pdf, pageNum]);
+
+  const scaleWidth = pageWidth * zoom;
+  const scaleHeight = pageHeight * zoom;
+
+  // Render canvas, textLayer, and annotationLayer
+  useEffect(() => {
+    if (!isVisible || !pdf) return;
+
+    let active = true;
+
+    async function renderPage() {
+      try {
+        // Cancel any active drawing tasks to prevent canvas tearing or collisions
+        if (renderTaskRef.current) {
+          renderTaskRef.current.cancel();
+        }
+        if (textLayerTaskRef.current) {
+          textLayerTaskRef.current.cancel();
+        }
+
+        const page = await pdf.getPage(pageNum);
+        if (!active) return;
+
+        const canvas = canvasRef.current;
+        const textLayerDiv = textLayerRef.current;
+        const annotationLayerDiv = annotationLayerRef.current;
+        if (!canvas || !textLayerDiv || !annotationLayerDiv) return;
+
+        const context = canvas.getContext('2d');
+        const dpr = window.devicePixelRatio || 1;
+        const viewport = page.getViewport({ scale: zoom * dpr });
+        const cssViewport = page.getViewport({ scale: zoom });
+
+        // Set canvas sizing
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        canvas.style.width = `${viewport.width / dpr}px`;
+        canvas.style.height = `${viewport.height / dpr}px`;
+
+        // 1. Draw page vector content
+        const renderContext = {
+          canvasContext: context,
+          viewport: viewport,
+        };
+        const renderTask = page.render(renderContext);
+        renderTaskRef.current = renderTask;
+        await renderTask.promise;
+
+        if (!active) return;
+        setIsRendered(true);
+
+        // 2. Draw active search matches directly on the canvas context (precise highlights)
+        if (appliedSearchQuery && appliedSearchQuery.trim()) {
+          const textContent = await page.getTextContent();
+          const query = appliedSearchQuery.toLowerCase();
+          context.save();
+          context.scale(dpr, dpr); // scale highlights to match high-res canvas context
+          context.fillStyle = 'rgba(250, 204, 21, 0.45)'; // yellow highlight
+
+          for (const item of textContent.items) {
+            if (item.str) {
+              const strLower = item.str.toLowerCase();
+              let startIndex = strLower.indexOf(query);
+              while (startIndex !== -1) {
+                const charWidth = item.width / item.str.length;
+                const tx = item.transform;
+                const height = Math.abs(tx[3] || tx[0] || 10);
+                
+                const left = tx[4] + startIndex * charWidth;
+                const bottom = tx[5];
+                const right = left + query.length * charWidth;
+                const top = bottom + height;
+                
+                // Get converted viewport rectangle
+                const [x1, y1, x2, y2] = cssViewport.convertToViewportRectangle([left, bottom, right, top]);
+                
+                const rx = Math.min(x1, x2);
+                const ry = Math.min(y1, y2);
+                const rw = Math.abs(x2 - x1);
+                const rh = Math.abs(y2 - y1);
+                
+                context.fillRect(rx - 1, ry - 1, rw + 2, rh + 2);
+                startIndex = strLower.indexOf(query, startIndex + query.length);
+              }
+            }
+          }
+          context.restore();
+        }
+
+        // 3. Render HTML Text Layer for selectable, searchable text selection
+        textLayerDiv.innerHTML = '';
+        const textContent = await page.getTextContent();
+        if (!active) return;
+
+        const textLayerTask = window.pdfjsLib.renderTextLayer({
+          textContent: textContent,
+          container: textLayerDiv,
+          viewport: cssViewport,
+          textDivs: []
+        });
+        textLayerTaskRef.current = textLayerTask;
+        await textLayerTask.promise;
+
+        if (!active) return;
+
+        // 4. Render HTML Annotation Layer for clickable hyperlinks
+        annotationLayerDiv.innerHTML = '';
+        const annotations = await page.getAnnotations({ intent: 'display' });
+        if (!active) return;
+
+        if (annotations.length > 0) {
+          window.pdfjsLib.AnnotationLayer.render({
+            viewport: cssViewport.clone({ dontFlip: true }),
+            div: annotationLayerDiv,
+            annotations: annotations,
+            page: page,
+            linkService: {
+              navigateTo: (dest) => {
+                if (typeof dest === 'object' && dest !== null) {
+                  pdf.getPageIndex(dest).then((idx) => {
+                    scrollToPage(idx + 1);
+                  }).catch(() => {});
+                } else if (typeof dest === 'string') {
+                  const pageNum = parseInt(dest);
+                  if (!isNaN(pageNum)) {
+                    scrollToPage(pageNum);
+                  }
+                }
+              },
+              getDestinationHash: (dest) => '#',
+              getAnchorUrl: (hash) => '#',
+              setHash: (hash) => {},
+              executeNamedAction: (action) => {},
+            },
+            downloadManager: null
+          });
+        }
+
+      } catch (err) {
+        if (err.name !== 'RenderingCancelledException') {
+          console.error(`Page ${pageNum} render error:`, err);
+        }
+      }
+    }
+
+    renderPage();
+
+    return () => {
+      active = false;
+      if (renderTaskRef.current) {
+        renderTaskRef.current.cancel();
+      }
+      if (textLayerTaskRef.current) {
+        textLayerTaskRef.current.cancel();
+      }
+      setIsRendered(false);
+    };
+  }, [pdf, pageNum, zoom, isVisible, appliedSearchQuery, scrollToPage]);
+
+  return (
+    <div
+      ref={containerRef}
+      id={`pdf-page-${pageNum}`}
+      style={{
+        width: `${scaleWidth}px`,
+        height: `${scaleHeight}px`,
+      }}
+      className="relative shadow-2xl border border-white/5 bg-zinc-950 rounded-lg shrink-0 mb-6 mx-auto select-text"
+    >
+      {isVisible ? (
+        <>
+          {/* Native high-fidelity canvas */}
+          <canvas ref={canvasRef} className="absolute inset-0 z-0 select-none pointer-events-none" />
+          
+          {/* Text layer for copy-pasting selection */}
+          <div
+            ref={textLayerRef}
+            className="textLayer absolute inset-0 z-10 select-text overflow-hidden"
+            style={{
+              width: `${scaleWidth}px`,
+              height: `${scaleHeight}px`,
+            }}
+          />
+
+          {/* Annotation overlay layer */}
+          <div
+            ref={annotationLayerRef}
+            className="annotationLayer absolute inset-0 z-20 overflow-hidden"
+            style={{
+              width: `${scaleWidth}px`,
+              height: `${scaleHeight}px`,
+            }}
+          />
+        </>
+      ) : (
+        // Visual skeleton loader placeholder matching exact dimensions
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-900/10 text-zinc-600 text-xs gap-3">
+          <div className="h-5 w-5 rounded-full border-2 border-zinc-800 border-t-zinc-500 animate-spin" />
+          <span>Page {pageNum}</span>
+        </div>
+      )}
+    </div>
+  );
+});
 
 export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const [pdf, setPdf] = useState(null);
@@ -17,23 +283,17 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const [searchIndex, setSearchIndex] = useState(-1);
   const [searchStatus, setSearchStatus] = useState('');
 
-  const [isPanning, setIsPanning] = useState(false);
-  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
-  const [scrollStart, setScrollStart] = useState({ left: 0, top: 0 });
-
-  const canvasRef = useRef(null);
   const containerRef = useRef(null);
-  const renderTaskRef = useRef(null);
-
   const zoomRef = useRef(zoom);
   const touchStartDistRef = useRef(0);
   const touchStartZoomRef = useRef(1.15);
+  const isSelfScrollingRef = useRef(false);
 
   useEffect(() => {
     zoomRef.current = zoom;
   }, [zoom]);
 
-  // Handle touch pinch-to-zoom and wheel-to-zoom (Ctrl + scroll)
+  // Touch zoom and wheel zoom (Ctrl + scroll)
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -65,7 +325,6 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         );
         const distDiff = Math.abs(dist - touchStartDistRef.current);
         
-        // Only trigger zoom and block browser default zoom/scroll if fingers are pinching
         if (distDiff > 12) {
           e.preventDefault();
           const factor = dist / touchStartDistRef.current;
@@ -92,7 +351,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     };
   }, []);
 
-  // Parse direct ArrayBuffer to prevent CORS sandbox issues in browsers
+  // Fetch document
   useEffect(() => {
     if (!pdfUrl) return;
 
@@ -120,7 +379,13 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         loadedPdfInstance = loadedPdf;
         setPdf(loadedPdf);
         setNumPages(loadedPdf.numPages);
-        setCurrentPage(initialPage || 1);
+        
+        // Let component mount, then scroll to the initial page
+        setTimeout(() => {
+          if (active) {
+            scrollToPage(initialPage || 1);
+          }
+        }, 100);
       } catch (err) {
         console.error('Failed to parse PDF bytes:', err);
       } finally {
@@ -137,7 +402,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     };
   }, [pdfUrl]);
 
-  // Clean up PDF instances on pdf state change to prevent memory leaks
+  // Clean up PDF on unmount
   useEffect(() => {
     return () => {
       if (pdf) {
@@ -146,7 +411,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     };
   }, [pdf]);
 
-  // Reset search applied query if search input becomes empty
+  // Reset search when input is cleared
   useEffect(() => {
     if (!searchQuery.trim()) {
       setAppliedSearchQuery('');
@@ -156,101 +421,35 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     }
   }, [searchQuery]);
 
-  // Synchronize incoming initialPage triggers from citation card clicks
+  // Handle citation clicks
   useEffect(() => {
     if (initialPage && initialPage <= numPages && initialPage > 0) {
-      setCurrentPage(Number(initialPage));
+      scrollToPage(Number(initialPage));
     }
   }, [initialPage, numPages]);
 
-  // High performance Canvas rendering thread
-  useEffect(() => {
-    if (!pdf) return;
-
-    let active = true;
-    async function drawPage() {
-      try {
-        // Cancel any active drawing tasks to prevent canvas tearing
-        if (renderTaskRef.current) {
-          renderTaskRef.current.cancel();
-        }
-
-        const page = await pdf.getPage(currentPage);
-        if (!active) return;
-
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-
-        const context = canvas.getContext('2d');
-        const dpr = window.devicePixelRatio || 1;
-        const viewport = page.getViewport({ scale: zoom * dpr });
-
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        canvas.style.width = `${viewport.width / dpr}px`;
-        canvas.style.height = `${viewport.height / dpr}px`;
-
-        const renderContext = {
-          canvasContext: context,
-          viewport: viewport,
-        };
-
-        const renderTask = page.render(renderContext);
-        renderTaskRef.current = renderTask;
-
-        await renderTask.promise;
-
-        // Draw active search match highlights directly on the canvas (precise word-level)
-        if (active && appliedSearchQuery.trim()) {
-          const textContent = await page.getTextContent();
-          const query = appliedSearchQuery.toLowerCase();
-          context.fillStyle = 'rgba(250, 204, 21, 0.45)'; // bright premium highlight yellow
-          
-          for (const item of textContent.items) {
-            if (item.str) {
-              const strLower = item.str.toLowerCase();
-              let startIndex = strLower.indexOf(query);
-              while (startIndex !== -1) {
-                const charWidth = item.width / item.str.length;
-                const tx = item.transform;
-                const height = Math.abs(tx[3] || tx[0] || 10);
-                
-                const left = tx[4] + startIndex * charWidth;
-                const bottom = tx[5];
-                const right = left + query.length * charWidth;
-                const top = bottom + height;
-                
-                const [x1, y1, x2, y2] = viewport.convertToViewportRectangle([left, bottom, right, top]);
-                
-                const rx = Math.min(x1, x2);
-                const ry = Math.min(y1, y2);
-                const rw = Math.abs(x2 - x1);
-                const rh = Math.abs(y2 - y1);
-                
-                context.fillRect(rx - 2, ry - 2, rw + 4, rh + 4);
-                
-                startIndex = strLower.indexOf(query, startIndex + query.length);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        if (err.name !== 'RenderingCancelledException') {
-          console.error('Canvas render error:', err);
-        }
-      }
+  // Scroll to a specific page
+  const scrollToPage = useCallback((pageNum) => {
+    const pageElement = document.getElementById(`pdf-page-${pageNum}`);
+    if (pageElement && containerRef.current) {
+      isSelfScrollingRef.current = true;
+      pageElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setCurrentPage(pageNum);
+      // Reset self scrolling lock after animations complete
+      setTimeout(() => {
+        isSelfScrollingRef.current = false;
+      }, 800);
     }
+  }, []);
 
-    drawPage();
-    return () => {
-      active = false;
-      if (renderTaskRef.current) {
-        renderTaskRef.current.cancel();
-      }
-    };
-  }, [pdf, currentPage, zoom, appliedSearchQuery]);
+  const handlePageVisible = useCallback((pageNum) => {
+    // Only update indicator if we aren't performing an automated page-navigation scroll
+    if (!isSelfScrollingRef.current) {
+      setCurrentPage(pageNum);
+    }
+  }, []);
 
-  // Dynamic search index builder
+  // Search indexing
   const handleSearch = async (e) => {
     e.preventDefault();
     if (!pdf || !searchQuery.trim()) return;
@@ -273,7 +472,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       setSearchResults(matches);
       if (matches.length > 0) {
         setSearchIndex(0);
-        setCurrentPage(matches[0]);
+        scrollToPage(matches[0]);
         setSearchStatus(`${matches.length} found`);
       } else {
         setSearchIndex(-1);
@@ -291,41 +490,14 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     if (searchResults.length === 0) return;
     const nextIdx = (searchIndex + 1) % searchResults.length;
     setSearchIndex(nextIdx);
-    setCurrentPage(searchResults[nextIdx]);
+    scrollToPage(searchResults[nextIdx]);
   };
 
   const prevSearchMatch = () => {
     if (searchResults.length === 0) return;
     const prevIdx = (searchIndex - 1 + searchResults.length) % searchResults.length;
     setSearchIndex(prevIdx);
-    setCurrentPage(searchResults[prevIdx]);
-  };
-
-  // Tactile Mouse Drag-to-Pan Handlers (Pointer Events)
-  const handlePointerDown = (e) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0) return; // Left mouse only
-    setIsPanning(true);
-    setPanStart({ x: e.clientX, y: e.clientY });
-    if (containerRef.current) {
-      setScrollStart({
-        left: containerRef.current.scrollLeft,
-        top: containerRef.current.scrollTop,
-      });
-    }
-  };
-
-  const handlePointerMove = (e) => {
-    if (!isPanning || e.pointerType !== 'mouse' || !containerRef.current) return;
-    e.preventDefault();
-    const dx = e.clientX - panStart.x;
-    const dy = e.clientY - panStart.y;
-    containerRef.current.scrollLeft = scrollStart.left - dx;
-    containerRef.current.scrollTop = scrollStart.top - dy;
-  };
-
-  const handlePointerUp = (e) => {
-    if (e.pointerType !== 'mouse') return;
-    setIsPanning(false);
+    scrollToPage(searchResults[prevIdx]);
   };
 
   return (
@@ -337,7 +509,10 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         {/* Page Nav */}
         <div className="flex items-center gap-1">
           <button
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            onClick={() => {
+              const prevPage = Math.max(1, currentPage - 1);
+              scrollToPage(prevPage);
+            }}
             disabled={currentPage === 1}
             className="p-1 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition disabled:opacity-20"
           >
@@ -351,7 +526,10 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
           </span>
 
           <button
-            onClick={() => setCurrentPage((p) => Math.min(numPages, p + 1))}
+            onClick={() => {
+              const nextPage = Math.min(numPages, currentPage + 1);
+              scrollToPage(nextPage);
+            }}
             disabled={currentPage === numPages || numPages === 0}
             className="p-1 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition disabled:opacity-20"
           >
@@ -402,29 +580,31 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       {/* Main Workspace split */}
       <div className="flex-1 flex overflow-hidden min-h-0 relative">
         
-        {/* Center Active Page rendering canvas */}
+        {/* Center scrollable canvas area */}
         <div
           ref={containerRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerLeave={handlePointerUp}
-          className={`flex-1 overflow-auto ${
-            isPanning ? 'cursor-grabbing' : 'cursor-grab'
-          } select-none bg-[#121215]`}
+          className="flex-1 overflow-auto bg-[#121215] flex flex-col gap-6 p-6 scroll-smooth select-text"
         >
           {loading && !pdf ? (
             <div className="h-full w-full flex items-center justify-center">
               <div className="h-7 w-7 rounded-full border-2 border-zinc-800 border-t-blue-500 animate-spin" />
             </div>
           ) : (
-            <div className={`min-w-full min-h-full flex p-6 ${
-              zoom > 1.25 ? 'justify-start items-start' : 'justify-center items-center'
-            }`}>
-              <div className="shadow-2xl border border-white/5 rounded-lg bg-zinc-950 overflow-hidden shrink-0">
-                <canvas ref={canvasRef} />
-              </div>
-            </div>
+            // Render virtualized pages
+            Array.from({ length: numPages }, (_, index) => {
+              const pageNum = index + 1;
+              return (
+                <PDFPage
+                  key={pageNum}
+                  pageNum={pageNum}
+                  pdf={pdf}
+                  zoom={zoom}
+                  onVisible={handlePageVisible}
+                  appliedSearchQuery={appliedSearchQuery}
+                  scrollToPage={scrollToPage}
+                />
+              );
+            })
           )}
         </div>
       </div>

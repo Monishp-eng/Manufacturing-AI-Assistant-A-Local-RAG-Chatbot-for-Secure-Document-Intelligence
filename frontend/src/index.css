@@ -211,3 +211,58 @@ pre code {
   font-size: 0.85rem;
   border: none;
 }
+
+/* High-Fidelity PDF Text Layer (Selection & Copy-Paste) */
+.textLayer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+  opacity: 1;
+  line-height: 1.0;
+  pointer-events: auto;
+}
+
+.textLayer span {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+/* Custom Highlight selection color */
+.textLayer span::selection {
+  background-color: rgba(59, 130, 246, 0.3) !important;
+  color: transparent;
+}
+
+/* Annotation Layer Link styling */
+.annotationLayer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: auto;
+}
+
+.annotationLayer section {
+  position: absolute;
+  text-align: left;
+}
+
+.annotationLayer section a {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(59, 130, 246, 0.05); /* very light blue link overlay */
+  border-bottom: 1px dashed rgba(59, 130, 246, 0.2);
+  transition: background-color 0.2s;
+}
+
+.annotationLayer section a:hover {
+  background-color: rgba(59, 130, 246, 0.15);
+}
