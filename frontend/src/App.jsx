@@ -203,7 +203,7 @@ function App() {
             </button>
           </div>
           
-          <div className="flex-1 bg-[#101012] relative">
+          <div className="flex-1 bg-[#101012] relative flex flex-col overflow-hidden h-full">
             {previewPdfUrl ? (
               (() => {
                 let cleanUrl = previewPdfUrl;
