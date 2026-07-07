@@ -6,7 +6,7 @@ if (window.pdfjsLib) {
 }
 
 // Virtualized PDF Page component
-const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery, scrollToPage }) => {
+const PDFPage = React.memo(({ pageNum, pdf, zoom, rotation, onVisible, appliedSearchQuery, scrollToPage }) => {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const textLayerRef = useRef(null);
@@ -67,8 +67,10 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery,
     };
   }, [pdf, pageNum]);
 
-  const scaleWidth = pageWidth * zoom;
-  const scaleHeight = pageHeight * zoom;
+  // Swap width and height if page is rotated landscape (90 or 270 degrees)
+  const isLandscape = rotation === 90 || rotation === 270;
+  const scaleWidth = (isLandscape ? pageHeight : pageWidth) * zoom;
+  const scaleHeight = (isLandscape ? pageWidth : pageHeight) * zoom;
 
   // Render canvas, textLayer, and annotationLayer
   useEffect(() => {
@@ -96,8 +98,13 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery,
 
         const context = canvas.getContext('2d');
         const dpr = window.devicePixelRatio || 1;
-        const viewport = page.getViewport({ scale: zoom * dpr });
-        const cssViewport = page.getViewport({ scale: zoom });
+        const viewport = page.getPageViewport ? 
+          page.getPageViewport({ scale: zoom * dpr, rotation }) : 
+          page.getViewport({ scale: zoom * dpr, rotation });
+        
+        const cssViewport = page.getPageViewport ? 
+          page.getPageViewport({ scale: zoom, rotation }) : 
+          page.getViewport({ scale: zoom, rotation });
 
         // Set canvas sizing
         canvas.width = viewport.width;
@@ -160,14 +167,26 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery,
         const textContent = await page.getTextContent();
         if (!active) return;
 
-        const textLayerTask = window.pdfjsLib.renderTextLayer({
-          textContent: textContent,
-          container: textLayerDiv,
-          viewport: cssViewport,
-          textDivs: []
-        });
-        textLayerTaskRef.current = textLayerTask;
-        await textLayerTask.promise;
+        if (window.pdfjsLib.TextLayer) {
+          // Class based TextLayer (v3.x+)
+          const textLayer = new window.pdfjsLib.TextLayer({
+            container: textLayerDiv,
+            textContentSource: textContent,
+            viewport: cssViewport,
+          });
+          textLayerTaskRef.current = textLayer;
+          await textLayer.render();
+        } else if (window.pdfjsLib.renderTextLayer) {
+          // Fallback to function based renderTextLayer (v2.x)
+          const textLayerTask = window.pdfjsLib.renderTextLayer({
+            textContent: textContent,
+            container: textLayerDiv,
+            viewport: cssViewport,
+            textDivs: []
+          });
+          textLayerTaskRef.current = textLayerTask;
+          await textLayerTask.promise;
+        }
 
         if (!active) return;
 
@@ -176,12 +195,16 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery,
         const annotations = await page.getAnnotations({ intent: 'display' });
         if (!active) return;
 
-        if (annotations.length > 0) {
-          window.pdfjsLib.AnnotationLayer.render({
-            viewport: cssViewport.clone({ dontFlip: true }),
+        if (annotations.length > 0 && window.pdfjsLib.AnnotationLayer) {
+          const pdfAnnotationLayer = new window.pdfjsLib.AnnotationLayer({
             div: annotationLayerDiv,
-            annotations: annotations,
             page: page,
+            viewport: cssViewport.clone({ dontFlip: true }),
+          });
+
+          await pdfAnnotationLayer.render({
+            annotations: annotations,
+            viewport: cssViewport.clone({ dontFlip: true }),
             linkService: {
               navigateTo: (dest) => {
                 if (typeof dest === 'object' && dest !== null) {
@@ -200,7 +223,6 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery,
               setHash: (hash) => {},
               executeNamedAction: (action) => {},
             },
-            downloadManager: null
           });
         }
 
@@ -223,7 +245,7 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery,
       }
       setIsRendered(false);
     };
-  }, [pdf, pageNum, zoom, isVisible, appliedSearchQuery, scrollToPage]);
+  }, [pdf, pageNum, zoom, rotation, isVisible, appliedSearchQuery, scrollToPage]);
 
   return (
     <div
@@ -253,7 +275,7 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, onVisible, appliedSearchQuery,
           {/* Annotation overlay layer */}
           <div
             ref={annotationLayerRef}
-            className="annotationLayer absolute inset-0 z-25 overflow-hidden"
+            className="annotationLayer absolute inset-0 z-20 overflow-hidden"
             style={{
               width: `${scaleWidth}px`,
               height: `${scaleHeight}px`,
@@ -275,7 +297,9 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const [pdf, setPdf] = useState(null);
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
+  const [inputPage, setInputPage] = useState('1');
   const [zoom, setZoom] = useState(1.15);
+  const [rotation, setRotation] = useState(0);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [appliedSearchQuery, setAppliedSearchQuery] = useState('');
@@ -296,6 +320,10 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   useEffect(() => {
     zoomRef.current = zoom;
   }, [zoom]);
+
+  useEffect(() => {
+    setInputPage(String(currentPage));
+  }, [currentPage]);
 
   // Touch zoom, two-finger pan, and wheel zoom with high performance passive/non-passive listener toggles
   useEffect(() => {
@@ -426,6 +454,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       setAppliedSearchQuery('');
       setSearchResults([]);
       setSearchStatus('');
+      setRotation(0);
       try {
         const response = await fetch(pdfUrl);
         const buffer = await response.arrayBuffer();
@@ -524,6 +553,26 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     }
   }, [zoom, pdf, currentPage, scrollToPage]);
 
+  // Page input changes
+  const handlePageInputChange = (e) => {
+    setInputPage(e.target.value);
+  };
+
+  const handlePageInputKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      const pageNum = parseInt(inputPage);
+      if (!isNaN(pageNum) && pageNum >= 1 && pageNum <= numPages) {
+        scrollToPage(pageNum);
+      } else {
+        setInputPage(String(currentPage));
+      }
+    }
+  };
+
+  const handlePageInputBlur = () => {
+    setInputPage(String(currentPage));
+  };
+
   // Search indexing
   const handleSearch = async (e) => {
     e.preventDefault();
@@ -575,30 +624,78 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     scrollToPage(searchResults[prevIdx]);
   };
 
+  // Fit width and fit page functions
+  const handleFitToWidth = async () => {
+    if (!pdf || !containerRef.current) return;
+    try {
+      const firstPage = await pdf.getPage(1);
+      const viewport = firstPage.getViewport({ scale: 1, rotation });
+      const containerWidth = containerRef.current.clientWidth - 48; // padding offset
+      const fitZoom = Math.min(3.0, Math.max(0.5, containerWidth / viewport.width));
+      setZoom(fitZoom);
+    } catch (err) {
+      console.error('Fit to width error:', err);
+    }
+  };
+
+  const handleFitToPage = () => {
+    setZoom(1.15); // Reset to default zoom factor
+  };
+
+  // Download PDF file
+  const handleDownload = () => {
+    if (!pdfUrl) return;
+    const a = document.createElement('a');
+    a.href = pdfUrl;
+    a.download = pdfUrl.split('/').pop() || 'document.pdf';
+    a.click();
+  };
+
+  // Print PDF file
+  const handlePrint = () => {
+    if (!pdfUrl) return;
+    const printWindow = window.open(pdfUrl, '_blank');
+    if (printWindow) {
+      printWindow.onload = () => {
+        printWindow.print();
+      };
+    }
+  };
+
   return (
     <div className="h-full w-full flex flex-col bg-[#0B0B0D] overflow-hidden text-zinc-300">
       
       {/* Search and Navigation Toolbar */}
-      <div className="shrink-0 h-11 border-b border-white/5 bg-zinc-950/45 px-3 flex items-center justify-between gap-4 select-none">
+      <div className="shrink-0 h-11 border-b border-white/5 bg-zinc-950/45 px-3 flex items-center justify-between gap-4 select-none flex-wrap sm:flex-nowrap">
         
-        {/* Page Nav */}
-        <div className="flex items-center gap-1">
+        {/* Left Side: Page navigation and indicator */}
+        <div className="flex items-center gap-1.5">
           <button
             onClick={() => {
               const prevPage = Math.max(1, currentPage - 1);
               scrollToPage(prevPage);
             }}
             disabled={currentPage === 1}
-            className="p-1 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition disabled:opacity-20"
+            className="p-1.5 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition disabled:opacity-20"
+            title="Previous Page"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M15 19l-7-7 7-7" />
             </svg>
           </button>
           
-          <span className="text-[11px] text-zinc-400 font-mono">
-            {currentPage} <span className="text-zinc-600">/</span> {numPages || '-'}
-          </span>
+          <div className="flex items-center gap-1">
+            <input
+              type="text"
+              value={inputPage}
+              onChange={handlePageInputChange}
+              onKeyDown={handlePageInputKeyDown}
+              onBlur={handlePageInputBlur}
+              className="w-10 bg-zinc-900/60 border border-white/5 rounded text-center text-xs font-mono py-0.5 text-white focus:outline-none focus:border-blue-500/50"
+              title="Type page number and press Enter"
+            />
+            <span className="text-[11px] text-zinc-500 font-mono">/ {numPages || '-'}</span>
+          </div>
 
           <button
             onClick={() => {
@@ -606,7 +703,8 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
               scrollToPage(nextPage);
             }}
             disabled={currentPage === numPages || numPages === 0}
-            className="p-1 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition disabled:opacity-20"
+            className="p-1.5 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition disabled:opacity-20"
+            title="Next Page"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M9 5l7 7-7 7" />
@@ -614,41 +712,127 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
           </button>
         </div>
 
-        {/* Search Input Bar */}
-        <form onSubmit={handleSearch} className="flex items-center bg-zinc-900/40 border border-white/5 rounded-lg px-2 h-7 min-w-[160px] max-w-[220px]">
-          <input
-            type="text"
-            placeholder="Search inside PDF..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-transparent border-none text-[11px] text-white focus:outline-none placeholder:text-zinc-600"
-          />
-          {searchStatus && (
-            <span className="text-[9px] text-zinc-500 shrink-0 pr-1">{searchStatus}</span>
-          )}
-          {searchResults.length > 0 && (
-            <div className="flex items-center gap-0.5 border-l border-white/5 pl-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={prevSearchMatch}
-                className="text-zinc-500 hover:text-white"
-              >
-                ▲
-              </button>
-              <button
-                type="button"
-                onClick={nextSearchMatch}
-                className="text-zinc-500 hover:text-white"
-              >
-                ▼
-              </button>
-            </div>
-          )}
-        </form>
+        {/* Center: Search & Zoom */}
+        <div className="flex items-center gap-4">
+          {/* Search form */}
+          <form onSubmit={handleSearch} className="flex items-center bg-zinc-900/40 border border-white/5 rounded-lg px-2 h-7 min-w-[160px] max-w-[220px]">
+            <input
+              type="text"
+              placeholder="Find inside PDF..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-transparent border-none text-[11px] text-white focus:outline-none placeholder:text-zinc-600"
+            />
+            {searchStatus && (
+              <span className="text-[9px] text-zinc-500 shrink-0 pr-1">{searchStatus}</span>
+            )}
+            {searchResults.length > 0 && (
+              <div className="flex items-center gap-0.5 border-l border-white/5 pl-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={prevSearchMatch}
+                  className="text-zinc-500 hover:text-white text-[10px]"
+                  title="Previous Match"
+                >
+                  ▲
+                </button>
+                <button
+                  type="button"
+                  onClick={nextSearchMatch}
+                  className="text-zinc-500 hover:text-white text-[10px]"
+                  title="Next Match"
+                >
+                  ▼
+                </button>
+              </div>
+            )}
+          </form>
 
-        {/* Pinch-to-zoom indicator tip */}
-        <div className="hidden sm:flex items-center gap-1.5 text-[9px] uppercase tracking-wider font-semibold text-zinc-500 font-mono select-none bg-zinc-900/40 px-2.5 py-1 rounded-lg border border-white/5">
-          <span>Pinch / Ctrl + Scroll to Zoom</span>
+          {/* Zoom controls */}
+          <div className="flex items-center gap-1 border-l border-white/5 pl-4">
+            <button
+              onClick={() => setZoom((z) => Math.max(0.5, z - 0.15))}
+              className="p-1 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition"
+              title="Zoom Out"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M20 12H4" />
+              </svg>
+            </button>
+            <span className="text-[10px] text-zinc-400 font-mono w-10 text-center select-none">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              onClick={() => setZoom((z) => Math.min(3.0, z + 0.15))}
+              className="p-1 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition"
+              title="Zoom In"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
+              </svg>
+            </button>
+            
+            {/* Auto fit actions */}
+            <button
+              onClick={handleFitToWidth}
+              className="p-1 ml-1 text-zinc-500 hover:text-white hover:bg-white/5 rounded text-[10px] uppercase font-semibold transition"
+              title="Fit to Width"
+            >
+              Width
+            </button>
+            <button
+              onClick={handleFitToPage}
+              className="p-1 text-zinc-500 hover:text-white hover:bg-white/5 rounded text-[10px] uppercase font-semibold transition"
+              title="Fit to Page"
+            >
+              Fit
+            </button>
+          </div>
+        </div>
+
+        {/* Right Side: Rotations, Download, Print */}
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setRotation((r) => (r - 90 + 360) % 360)}
+            className="p-1.5 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition"
+            title="Rotate Counter-Clockwise"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12.066 11.2a1 1 0 000 1.6l5.334 4A1 1 0 0019 16V8a1 1 0 00-1.6-.8l-5.334 4z" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 12a8 8 0 018-8v4" />
+            </svg>
+          </button>
+          <button
+            onClick={() => setRotation((r) => (r + 90) % 360)}
+            className="p-1.5 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition"
+            title="Rotate Clockwise"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11.934 11.2a1 1 0 010 1.6l-5.334 4a1 1 0 011.6-.8l5.334 4z" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12a8 8 0 00-8-8v4" />
+            </svg>
+          </button>
+
+          <div className="w-[1px] h-4 bg-white/5 mx-1" />
+
+          <button
+            onClick={handleDownload}
+            className="p-1.5 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition"
+            title="Download PDF"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+          </button>
+          <button
+            onClick={handlePrint}
+            className="p-1.5 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition"
+            title="Print PDF"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+            </svg>
+          </button>
         </div>
       </div>
 
@@ -675,6 +859,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
                   pageNum={pageNum}
                   pdf={pdf}
                   zoom={zoom}
+                  rotation={rotation}
                   onVisible={handlePageVisible}
                   appliedSearchQuery={appliedSearchQuery}
                   scrollToPage={scrollToPage}
