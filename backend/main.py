@@ -22,8 +22,8 @@ async def lifespan(application: FastAPI):
     yield
 
 app = FastAPI(
-    title="PDF Intelligence Workspace",
-    description="AI document workspace API for conversational PDF intelligence",
+    title="Conversational AI Workspace",
+    description="AI document workspace API for conversational document intelligence",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -44,7 +44,7 @@ app.add_middleware(
 async def root() -> dict[str, str]:
     return {
         "status": "ok",
-        "message": "PDF Intelligence Workspace backend is running.",
+        "message": "Conversational AI Workspace backend is running.",
         "health": "/health",
     }
 

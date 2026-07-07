@@ -132,7 +132,7 @@ function App() {
           <div className="h-10 w-10 rounded-full border-2 border-zinc-700 border-t-blue-500 animate-spin mx-auto" role="status" aria-label="Loading" />
           <div>
             <h3 className="text-sm font-medium text-white tracking-wide">Initializing workspace</h3>
-            <p className="text-[10px] text-zinc-500 mt-2 uppercase tracking-[0.25em] font-semibold">PDF Intelligence Companion</p>
+            <p className="text-[10px] text-zinc-500 mt-2 uppercase tracking-[0.25em] font-semibold">Conversational AI Assistant</p>
           </div>
         </div>
       </div>

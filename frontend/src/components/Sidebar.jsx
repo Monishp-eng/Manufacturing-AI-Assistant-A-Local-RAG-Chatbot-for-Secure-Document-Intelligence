@@ -191,8 +191,8 @@ export function Sidebar({ isOpen, toggleSidebar, connected }) {
               </svg>
             </div>
             <div className="min-w-0 text-left">
-              <div className="truncate text-[10px] uppercase tracking-[0.2em] font-semibold text-zinc-500">PDF Intelligence</div>
-              <div className="truncate text-xs font-semibold text-zinc-200">A companion</div>
+              <div className="truncate text-[10px] uppercase tracking-[0.2em] font-semibold text-zinc-500">AI Assistant</div>
+              <div className="truncate text-xs font-semibold text-zinc-200">Conversational</div>
             </div>
           </div>
 
