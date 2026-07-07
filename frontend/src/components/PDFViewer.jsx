@@ -301,9 +301,9 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     setCurrentPage(searchResults[prevIdx]);
   };
 
-  // Tactile Mouse Drag-to-Pan Handlers
-  const handleMouseDown = (e) => {
-    if (e.button !== 0) return; // Left mouse only
+  // Tactile Mouse Drag-to-Pan Handlers (Pointer Events)
+  const handlePointerDown = (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return; // Left mouse only
     setIsPanning(true);
     setPanStart({ x: e.clientX, y: e.clientY });
     if (containerRef.current) {
@@ -314,8 +314,8 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     }
   };
 
-  const handleMouseMove = (e) => {
-    if (!isPanning || !containerRef.current) return;
+  const handlePointerMove = (e) => {
+    if (!isPanning || e.pointerType !== 'mouse' || !containerRef.current) return;
     e.preventDefault();
     const dx = e.clientX - panStart.x;
     const dy = e.clientY - panStart.y;
@@ -323,7 +323,8 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     containerRef.current.scrollTop = scrollStart.top - dy;
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUp = (e) => {
+    if (e.pointerType !== 'mouse') return;
     setIsPanning(false);
   };
 
@@ -404,10 +405,10 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         {/* Center Active Page rendering canvas */}
         <div
           ref={containerRef}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerLeave={handlePointerUp}
           className={`flex-1 overflow-auto ${
             isPanning ? 'cursor-grabbing' : 'cursor-grab'
           } select-none bg-[#121215]`}
