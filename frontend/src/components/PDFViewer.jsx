@@ -287,6 +287,8 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const zoomRef = useRef(zoom);
   const touchStartDistRef = useRef(0);
   const touchStartZoomRef = useRef(1.15);
+  const touchStartMidRef = useRef({ x: 0, y: 0 });
+  const touchStartScrollRef = useRef({ left: 0, top: 0 });
   const isSelfScrollingRef = useRef(false);
   const scrollTimeoutRef = useRef(null);
   const lastZoomRef = useRef(zoom);
@@ -295,7 +297,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     zoomRef.current = zoom;
   }, [zoom]);
 
-  // Touch zoom and wheel zoom (Ctrl + scroll) with high performance passive/non-passive listener toggles
+  // Touch zoom, two-finger pan, and wheel zoom with high performance passive/non-passive listener toggles
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -340,25 +342,49 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     const handleTouchStart = (e) => {
       if (e.touches.length === 2) {
         addWheelListener();
+        
+        // 1. Zoom references
         const dist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
         touchStartDistRef.current = dist;
         touchStartZoomRef.current = zoomRef.current;
+
+        // 2. Pan references (midpoint of the two fingers)
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        touchStartMidRef.current = { x: midX, y: midY };
+
+        // 3. Scroll position of container at touch start
+        touchStartScrollRef.current = {
+          left: container.scrollLeft,
+          top: container.scrollTop
+        };
       }
     };
 
     const handleTouchMove = (e) => {
       if (e.touches.length === 2 && touchStartDistRef.current > 0) {
+        e.preventDefault(); // prevent default pinch browser zoom
+
+        // A. Handle panning with two fingers
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const dx = midX - touchStartMidRef.current.x;
+        const dy = midY - touchStartMidRef.current.y;
+
+        container.scrollLeft = touchStartScrollRef.current.left - dx;
+        container.scrollTop = touchStartScrollRef.current.top - dy;
+
+        // B. Handle zooming with two fingers
         const dist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
         const distDiff = Math.abs(dist - touchStartDistRef.current);
         
-        if (distDiff > 12) {
-          e.preventDefault();
+        if (distDiff > 8) {
           const factor = dist / touchStartDistRef.current;
           const newZoom = touchStartZoomRef.current * factor;
           setZoom(Math.min(3.0, Math.max(0.5, newZoom)));
@@ -632,6 +658,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         {/* Center scrollable canvas area */}
         <div
           ref={containerRef}
+          style={{ touchAction: 'pan-x pan-y' }}
           className="flex-1 overflow-auto bg-[#121215] flex flex-col gap-6 p-6 scroll-smooth select-text"
         >
           {loading && !pdf ? (
