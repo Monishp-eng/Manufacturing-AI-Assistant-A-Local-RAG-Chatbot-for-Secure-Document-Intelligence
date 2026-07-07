@@ -66,7 +66,14 @@ class OllamaResponder:
             ),
         }
         sanitized_query = _sanitize_query(query)
+        strict_prefix = (
+            "[SYSTEM CONSTRAINT]\n"
+            "You are a strict QA bot. You have NO external knowledge. You can ONLY use the provided Context to answer the Question.\n"
+            "If the Context does not mention the answer, or if the Question is unrelated to the Context (such as general knowledge, history, sports, or celebrities like Ronaldo), you MUST reply exactly: \"No relevant information found.\"\n"
+            "Do not output anything else. Do not explain your response.\n\n"
+        )
         return (
+            f"{strict_prefix}"
             f"{style_prompts.get(response_style, style_prompts['general'])}\n\n"
             f"{history_text}"
             f"Context:\n{context_text}\n\n"
