@@ -418,7 +418,9 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
               <div className="h-7 w-7 rounded-full border-2 border-zinc-800 border-t-blue-500 animate-spin" />
             </div>
           ) : (
-            <div className="min-w-full min-h-full flex items-center justify-center p-6">
+            <div className={`min-w-full min-h-full flex p-6 ${
+              zoom > 1.25 ? 'justify-start items-start' : 'justify-center items-center'
+            }`}>
               <div className="shadow-2xl border border-white/5 rounded-lg bg-zinc-950 overflow-hidden shrink-0">
                 <canvas ref={canvasRef} />
               </div>
