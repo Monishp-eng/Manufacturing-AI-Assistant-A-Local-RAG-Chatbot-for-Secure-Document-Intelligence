@@ -1308,3 +1308,37 @@ async def voice_query(
         tts_audio_b64=voice_result.tts_audio_b64,
     )
 
+
+@router.get("/document/{document_id}/page/{page_number}/image")
+async def get_document_page_image(document_id: str, page_number: int):
+    """Render a specific page of a document as a PNG image and return it."""
+    from backend.api.db import get_db_connection
+    from fastapi.responses import Response
+    import fitz
+    from pathlib import Path
+    
+    with get_db_connection() as conn:
+        doc = conn.execute("SELECT file_path FROM documents WHERE id = ?", (document_id,)).fetchone()
+    
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+        
+    file_path = Path(doc["file_path"])
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Document file does not exist on disk.")
+        
+    try:
+        with fitz.open(file_path) as document:
+            if page_number < 1 or page_number > len(document):
+                raise HTTPException(status_code=400, detail=f"Page number must be between 1 and {len(document)}.")
+            page = document.load_page(page_number - 1)
+            pix = page.get_pixmap(dpi=150)
+            image_bytes = pix.tobytes("png")
+            
+        return Response(content=image_bytes, media_type="image/png")
+    except Exception as exc:
+        logger.exception("Failed to render PDF page to image: %s", exc)
+        if isinstance(exc, HTTPException):
+            raise exc
+        raise HTTPException(status_code=500, detail=str(exc))
+
