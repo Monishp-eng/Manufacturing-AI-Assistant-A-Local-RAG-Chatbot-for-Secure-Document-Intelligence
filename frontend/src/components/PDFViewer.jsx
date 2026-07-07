@@ -59,14 +59,19 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
 
     const handleTouchMove = (e) => {
       if (e.touches.length === 2 && touchStartDistRef.current > 0) {
-        e.preventDefault(); // prevent default pinch browser zoom
         const dist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
-        const factor = dist / touchStartDistRef.current;
-        const newZoom = touchStartZoomRef.current * factor;
-        setZoom(Math.min(3.0, Math.max(0.5, newZoom)));
+        const distDiff = Math.abs(dist - touchStartDistRef.current);
+        
+        // Only trigger zoom and block browser default zoom/scroll if fingers are pinching
+        if (distDiff > 12) {
+          e.preventDefault();
+          const factor = dist / touchStartDistRef.current;
+          const newZoom = touchStartZoomRef.current * factor;
+          setZoom(Math.min(3.0, Math.max(0.5, newZoom)));
+        }
       }
     };
 
@@ -177,10 +182,13 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         if (!canvas) return;
 
         const context = canvas.getContext('2d');
-        const viewport = page.getViewport({ scale: zoom });
+        const dpr = window.devicePixelRatio || 1;
+        const viewport = page.getViewport({ scale: zoom * dpr });
 
         canvas.width = viewport.width;
         canvas.height = viewport.height;
+        canvas.style.width = `${viewport.width / dpr}px`;
+        canvas.style.height = `${viewport.height / dpr}px`;
 
         const renderContext = {
           canvasContext: context,
