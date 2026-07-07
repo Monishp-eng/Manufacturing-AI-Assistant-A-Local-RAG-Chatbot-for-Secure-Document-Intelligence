@@ -65,6 +65,24 @@ def _document_file_url(document_id: str) -> str:
     return f"/documents/{document_id}/file"
 
 
+def _get_page_images(doc_id: Optional[str], page_num: Optional[int]) -> list[str]:
+    """Retrieve extracted images for a document page, falling back to duplicate uploads if needed."""
+    if not page_num:
+        return []
+    extracted_images_dir = settings.DATA_DIR / "extracted_images"
+    if not extracted_images_dir.exists():
+        return []
+    
+    matches = []
+    if doc_id:
+        matches = list(extracted_images_dir.glob(f"{doc_id}_{page_num}_*"))
+    if not matches:
+        matches = list(extracted_images_dir.glob(f"*_{page_num}_*"))
+        
+    matches.sort(key=lambda p: p.name)
+    return [f"/extracted-image/{f.name}" for f in matches]
+
+
 class SessionStore:
     """Persist sessions and messages in SQLite."""
 
@@ -345,14 +363,16 @@ def initialize_app_state() -> None:
             extracted_images_dir = settings.DATA_DIR / "extracted_images"
             extracted_images_dir.mkdir(parents=True, exist_ok=True)
             with get_db_connection() as conn:
-                docs = conn.execute("SELECT id, file_path FROM documents WHERE status = 'COMPLETED'").fetchall()
+                docs = conn.execute("SELECT id, file_path, filename FROM documents WHERE status = 'COMPLETED'").fetchall()
+            processed_filenames = set()
             for doc in docs:
                 doc_id = doc["id"]
                 file_path = Path(doc["file_path"])
-                if file_path.exists():
+                filename = doc["filename"]
+                if file_path.exists() and filename not in processed_filenames:
                     existing = list(extracted_images_dir.glob(f"{doc_id}_*"))
                     if not existing:
-                        logger.info("Extracting images retroactively for document: %s", doc_id)
+                        logger.info("Extracting images retroactively for document: %s (%s)", doc_id, filename)
                         with fitz.open(file_path) as pdf_doc:
                             for page_num, page in enumerate(pdf_doc, start=1):
                                 image_list = page.get_images(full=True)
@@ -361,8 +381,9 @@ def initialize_app_state() -> None:
                                     base_image = pdf_doc.extract_image(xref)
                                     image_bytes = base_image["image"]
                                     ext = base_image["ext"]
-                                    filename = f"{doc_id}_{page_num}_{img_idx}.{ext}"
-                                    (extracted_images_dir / filename).write_bytes(image_bytes)
+                                    filename_out = f"{doc_id}_{page_num}_{img_idx}.{ext}"
+                                    (extracted_images_dir / filename_out).write_bytes(image_bytes)
+                    processed_filenames.add(filename)
         except Exception as mig_exc:
             logger.warning("Retroactive image extraction failed: %s", mig_exc)
 
@@ -1086,6 +1107,7 @@ async def query_session(session_id: str, request: QueryRequest) -> QueryResponse
                 document_id=source.get("document_id"),
                 section_title=source.get("section_title"),
                 procedure_type=source.get("procedure_type"),
+                images=_get_page_images(source.get("document_id"), source.get("page")),
             )
             for source in result.get("sources", [])
         ]
@@ -1173,16 +1195,7 @@ async def query_session_stream(session_id: str, request: QueryRequest) -> Stream
             if final_metadata:
                 # Format final citations and metadata
                 sources = []
-                extracted_images_dir = settings.DATA_DIR / "extracted_images"
                 for src in final_metadata.get("sources", []):
-                    doc_id = src.get("document_id")
-                    page_num = src.get("page")
-                    page_images = []
-                    if doc_id and page_num:
-                        prefix = f"{doc_id}_{page_num}_"
-                        if extracted_images_dir.exists():
-                            for f in extracted_images_dir.glob(f"{prefix}*"):
-                                page_images.append(f"/extracted-image/{f.name}")
                     sources.append({
                         "document": src.get("document", "Unknown"),
                         "page": src.get("page"),
@@ -1191,7 +1204,7 @@ async def query_session_stream(session_id: str, request: QueryRequest) -> Stream
                         "document_id": src.get("document_id"),
                         "section_title": src.get("section_title"),
                         "procedure_type": src.get("procedure_type"),
-                        "images": page_images,
+                        "images": _get_page_images(src.get("document_id"), src.get("page")),
                     })
 
                 # Record dialogue to session store
@@ -1314,29 +1327,19 @@ async def voice_query(
         _session_store.add_message(session_id, "user", transcript)
 
     # Sources come from RAG only; safety intent sets empty sources.
-    sources = []
-    extracted_images_dir = settings.DATA_DIR / "extracted_images"
-    for src in (voice_result.sources or []):
-        doc_id = src.get("document_id")
-        page_num = src.get("page")
-        page_images = []
-        if doc_id and page_num:
-            prefix = f"{doc_id}_{page_num}_"
-            if extracted_images_dir.exists():
-                for f in extracted_images_dir.glob(f"{prefix}*"):
-                    page_images.append(f"/extracted-image/{f.name}")
-        sources.append(
-            SourceCitation(
-                document=src.get("document", "Unknown"),
-                page=src.get("page"),
-                chunk_index=int(src.get("chunk_index", 0)),
-                excerpt=src.get("excerpt"),
-                document_id=src.get("document_id"),
-                section_title=src.get("section_title"),
-                procedure_type=src.get("procedure_type"),
-                images=page_images,
-            )
+    sources = [
+        SourceCitation(
+            document=src.get("document", "Unknown"),
+            page=src.get("page"),
+            chunk_index=int(src.get("chunk_index", 0)),
+            excerpt=src.get("excerpt"),
+            document_id=src.get("document_id"),
+            section_title=src.get("section_title"),
+            procedure_type=src.get("procedure_type"),
+            images=_get_page_images(src.get("document_id"), src.get("page")),
         )
+        for src in (voice_result.sources or [])
+    ]
 
     if voice_result.answer:
         _session_store.add_message(
