@@ -734,6 +734,31 @@ class LocalRAGEngine:
             }
 
         selected_context = self._select_candidate_chunks(cleaned_query, document_groups, final_top_k)
+
+        # Metadata query boosting: if the user asks about the author, project title, creator, or who did it,
+        # we explicitly inject page 1 chunks from this session to ensure cover page metadata is present.
+        lowered_query = cleaned_query.lower()
+        is_metadata_query = any(term in lowered_query for term in [
+            "who", "author", "creator", "title", "done by", "created by", "written by", 
+            "submitted by", "prepared by", "report on", "project name", "who done"
+        ])
+        if is_metadata_query:
+            p1_chunks = [
+                doc for doc in self.documents.values()
+                if doc.page_number == 1 and (not session_id or doc.metadata.get("session_id") == session_id)
+            ]
+            existing_p1_ids = {ctx["metadata"].get("chunk_id") for ctx in selected_context if int(ctx["metadata"].get("page_number", 0)) == 1}
+            for doc in p1_chunks:
+                if doc.chunk_id not in existing_p1_ids:
+                    selected_context.append({
+                        "content": doc.content,
+                        "metadata": doc.metadata,
+                        "score": 0.9,  # High score to ensure inclusion
+                        "document_score": 0.9,
+                        "document_style": "general",
+                        "response_style": "general",
+                    })
+
         retrieval_scores = [float(ctx["score"]) for ctx in selected_context]
 
         logger.debug(
