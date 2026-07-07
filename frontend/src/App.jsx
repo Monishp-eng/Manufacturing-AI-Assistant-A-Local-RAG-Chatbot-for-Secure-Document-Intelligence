@@ -26,6 +26,56 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  // States for resizable PDF split-pane
+  const [pdfWidth, setPdfWidth] = useState(() => {
+    const saved = localStorage.getItem('manufacturing-rag-pdf-width');
+    return saved ? Number(saved) : Math.round(window.innerWidth * 0.45);
+  });
+  const [isResizing, setIsResizing] = useState(false);
+
+  const startResizing = (e) => {
+    e.preventDefault();
+    setIsResizing(true);
+  };
+
+  useEffect(() => {
+    if (!isResizing) return;
+
+    const handleMouseMove = (e) => {
+      // Calculate new width from the right edge
+      const newWidth = window.innerWidth - e.clientX;
+      const minWidth = 320; // minimum width in pixels
+      const maxWidth = window.innerWidth * 0.85; // maximum 85% of screen width
+
+      if (newWidth >= minWidth && newWidth <= maxWidth) {
+        setPdfWidth(newWidth);
+        localStorage.setItem('manufacturing-rag-pdf-width', String(newWidth));
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizing]);
+
+  // Adjust PDF width if window resizes to prevent overflows
+  useEffect(() => {
+    const handleResize = () => {
+      if (pdfWidth > window.innerWidth * 0.85) {
+        setPdfWidth(Math.round(window.innerWidth * 0.45));
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [pdfWidth]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -90,7 +140,7 @@ function App() {
   }
 
   return (
-    <div className="h-screen w-screen bg-[#08080A] text-zinc-100 flex overflow-hidden relative">
+    <div className={`h-screen w-screen bg-[#08080A] text-zinc-100 flex overflow-hidden relative ${isResizing ? 'select-none' : ''}`}>
       
       <Sidebar
         isOpen={sidebarOpen}
@@ -104,12 +154,34 @@ function App() {
           <Chat toggleSidebar={toggleSidebar} />
         </div>
 
+        {/* Resizable Split Divider */}
+        {isPdfOpen && (
+          <div
+            onMouseDown={startResizing}
+            className={`hidden md:block w-1.5 cursor-col-resize hover:bg-blue-500/40 active:bg-blue-500/60 transition-colors z-40 shrink-0 h-full relative ${
+              isResizing ? 'bg-blue-500/50' : 'bg-white/5'
+            }`}
+            title="Drag to resize PDF preview panel"
+          >
+            {/* Visual indicator bar in middle */}
+            <div className="absolute inset-y-1/2 left-[2px] w-[2px] h-8 bg-zinc-600 rounded -translate-y-1/2" />
+          </div>
+        )}
+
         {/* Right PDF Split Screen Panel */}
         <div
-          className={`h-full border-l border-white/5 bg-[#0C0C0E] transition-all duration-500 cubic-bezier(0.16, 1, 0.3, 1) overflow-hidden flex flex-col shrink-0 max-w-full ${
+          style={{
+            width: isPdfOpen 
+              ? (window.innerWidth < 768 ? '100%' : `${pdfWidth}px`) 
+              : '0px',
+            transition: isResizing 
+              ? 'none' 
+              : 'width 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1)'
+          }}
+          className={`h-full border-l border-white/5 bg-[#0C0C0E] overflow-hidden flex flex-col shrink-0 max-w-full ${
             isPdfOpen 
-              ? 'w-full md:w-[45vw] fixed md:static inset-y-0 right-0 z-30 md:z-auto opacity-100' 
-              : 'w-0 opacity-0 pointer-events-none'
+              ? 'fixed md:static inset-y-0 right-0 z-30 md:z-auto opacity-100' 
+              : 'opacity-0 pointer-events-none'
           }`}
         >
           <div className="h-14 border-b border-white/5 px-4 flex items-center justify-between bg-zinc-950/20">
