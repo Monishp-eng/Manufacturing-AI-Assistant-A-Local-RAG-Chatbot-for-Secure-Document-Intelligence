@@ -400,17 +400,19 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
-          className={`flex-1 overflow-auto p-6 flex justify-center items-start ${
+          className={`flex-1 overflow-auto ${
             isPanning ? 'cursor-grabbing' : 'cursor-grab'
           } select-none bg-[#121215]`}
         >
           {loading && !pdf ? (
-            <div className="h-full flex items-center justify-center">
+            <div className="h-full w-full flex items-center justify-center">
               <div className="h-7 w-7 rounded-full border-2 border-zinc-800 border-t-blue-500 animate-spin" />
             </div>
           ) : (
-            <div className="shadow-2xl border border-white/5 rounded-lg bg-zinc-950 overflow-hidden shrink-0">
-              <canvas ref={canvasRef} />
+            <div className="min-w-full min-h-full flex items-center justify-center p-6">
+              <div className="shadow-2xl border border-white/5 rounded-lg bg-zinc-950 overflow-hidden shrink-0">
+                <canvas ref={canvasRef} />
+              </div>
             </div>
           )}
         </div>
