@@ -413,31 +413,6 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       {/* Main Workspace split */}
       <div className="flex-1 flex overflow-hidden min-h-0 relative">
         
-        {/* Left Thumbnails Floating Transparent Dock */}
-        <div className="absolute left-3 top-3 bottom-3 w-10 bg-zinc-950/60 backdrop-blur-md border border-white/10 rounded-xl flex flex-col py-3 gap-1.5 overflow-y-auto shrink-0 scrollbar-none select-none z-10 shadow-xl">
-          {Array.from({ length: numPages }, (_, index) => {
-            const pageNum = index + 1;
-            const isPageActive = currentPage === pageNum;
-            const isMatch = searchResults.includes(pageNum);
-
-            return (
-              <button
-                key={pageNum}
-                onClick={() => setCurrentPage(pageNum)}
-                className={`flex flex-col items-center justify-center h-7 w-7 rounded-lg mx-auto text-[10px] font-mono font-medium transition ${
-                  isPageActive
-                    ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-500/25'
-                    : isMatch
-                    ? 'border border-amber-500/40 bg-amber-500/10 text-amber-400'
-                    : 'text-zinc-400 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <span>{pageNum}</span>
-              </button>
-            );
-          })}
-        </div>
-
         {/* Center Active Page rendering canvas */}
         <div
           ref={containerRef}
@@ -445,7 +420,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
-          className={`flex-1 overflow-auto pt-6 pb-6 pr-6 pl-16 flex justify-center items-start ${
+          className={`flex-1 overflow-auto p-6 flex justify-center items-start ${
             isPanning ? 'cursor-grabbing' : 'cursor-grab'
           } select-none bg-[#121215]`}
         >
