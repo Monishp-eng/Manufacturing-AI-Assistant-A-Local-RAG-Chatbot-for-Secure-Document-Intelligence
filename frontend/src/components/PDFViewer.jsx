@@ -41,6 +41,8 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     let isTouchPanning = false;
     let touchPanStart = { x: 0, y: 0 };
     let touchScrollStart = { left: 0, top: 0 };
+    let touchStartTime = 0;
+    let touchLastPos = { x: 0, y: 0 };
 
     const handleWheel = (e) => {
       if (e.ctrlKey) {
@@ -62,6 +64,8 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       } else if (e.touches.length === 1) {
         isTouchPanning = true;
         touchPanStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        touchLastPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        touchStartTime = Date.now();
         touchScrollStart = {
           left: container.scrollLeft,
           top: container.scrollTop
@@ -82,6 +86,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       } else if (e.touches.length === 1 && isTouchPanning) {
         // Prevent default browser rubber-banding/pull-to-refresh
         e.preventDefault();
+        touchLastPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
         const dx = e.touches[0].clientX - touchPanStart.x;
         const dy = e.touches[0].clientY - touchPanStart.y;
         container.scrollLeft = touchScrollStart.left - dx;
@@ -91,6 +96,24 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
 
     const handleTouchEnd = () => {
       touchStartDistRef.current = 0;
+
+      if (isTouchPanning) {
+        const duration = Date.now() - touchStartTime;
+        const dy = touchLastPos.y - touchPanStart.y;
+        const dx = touchLastPos.x - touchPanStart.x;
+
+        // If it was a quick vertical swipe gesture
+        if (duration < 350 && Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+          if (dy < 0) {
+            // Swipe Up (finger moves up) -> Next Page
+            setCurrentPage((p) => Math.min(numPages || p, p + 1));
+          } else {
+            // Swipe Down (finger moves down) -> Prev Page
+            setCurrentPage((p) => Math.max(1, p - 1));
+          }
+        }
+      }
+
       isTouchPanning = false;
     };
 
@@ -105,7 +128,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       container.removeEventListener('touchmove', handleTouchMove);
       container.removeEventListener('touchend', handleTouchEnd);
     };
-  }, []);
+  }, [pdf, numPages]);
 
   // Parse direct ArrayBuffer to prevent CORS sandbox issues in browsers
   useEffect(() => {
