@@ -33,10 +33,14 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     zoomRef.current = zoom;
   }, [zoom]);
 
-  // Handle pinch-to-zoom and wheel-to-zoom (Ctrl + scroll)
+  // Handle touch panning, pinch-to-zoom, and wheel-to-zoom (Ctrl + scroll)
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+
+    let isTouchPanning = false;
+    let touchPanStart = { x: 0, y: 0 };
+    let touchScrollStart = { left: 0, top: 0 };
 
     const handleWheel = (e) => {
       if (e.ctrlKey) {
@@ -48,12 +52,20 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
 
     const handleTouchStart = (e) => {
       if (e.touches.length === 2) {
+        isTouchPanning = false; // suspend panning when multi-touch zooming
         const dist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
         touchStartDistRef.current = dist;
         touchStartZoomRef.current = zoomRef.current;
+      } else if (e.touches.length === 1) {
+        isTouchPanning = true;
+        touchPanStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        touchScrollStart = {
+          left: container.scrollLeft,
+          top: container.scrollTop
+        };
       }
     };
 
@@ -67,11 +79,19 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         const factor = dist / touchStartDistRef.current;
         const newZoom = touchStartZoomRef.current * factor;
         setZoom(Math.min(3.0, Math.max(0.5, newZoom)));
+      } else if (e.touches.length === 1 && isTouchPanning) {
+        // Prevent default browser rubber-banding/pull-to-refresh
+        e.preventDefault();
+        const dx = e.touches[0].clientX - touchPanStart.x;
+        const dy = e.touches[0].clientY - touchPanStart.y;
+        container.scrollLeft = touchScrollStart.left - dx;
+        container.scrollTop = touchScrollStart.top - dy;
       }
     };
 
     const handleTouchEnd = () => {
       touchStartDistRef.current = 0;
+      isTouchPanning = false;
     };
 
     container.addEventListener('wheel', handleWheel, { passive: false });
