@@ -122,7 +122,7 @@ const PDFPage = React.memo(({ pageNum, pdf, zoom, rotation, onVisible, appliedSe
         if (!active) return;
         setIsRendered(true);
 
-        // 2. Draw active search highlights directly on canvas
+        // 2. Draw active search matches directly on canvas
         if (appliedSearchQuery && appliedSearchQuery.trim()) {
           const textContent = await page.getTextContent();
           const query = appliedSearchQuery.toLowerCase();
@@ -319,6 +319,9 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const isMouseDraggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0, scrollLeft: 0, scrollTop: 0 });
 
+  // Sidebar dynamic scrolling refs
+  const sidebarMatchRef = useRef([]);
+
   const searchInputRef = useRef(null);
 
   useEffect(() => {
@@ -350,6 +353,16 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  // Auto scroll active match inside search sidebar
+  useEffect(() => {
+    if (searchIndex !== -1 && sidebarMatchRef.current[searchIndex]) {
+      sidebarMatchRef.current[searchIndex].scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest'
+      });
+    }
+  }, [searchIndex]);
 
   // Touch and wheel zoom optimizations
   useEffect(() => {
@@ -994,11 +1007,14 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
               {searchResults.map((match, idx) => (
                 <button
                   key={idx}
+                  ref={el => sidebarMatchRef.current[idx] = el}
                   onClick={() => jumpToMatch(idx)}
                   className={`w-full p-2.5 rounded-xl border text-left text-[11px] leading-relaxed transition ${
                     searchIndex === idx 
                       ? 'border-blue-500/25 bg-blue-500/5 text-blue-300' 
-                      : 'border-white/5 bg-zinc-900/10 text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+                      : (currentPage === match.pageNum
+                          ? 'border-amber-500/20 bg-amber-500/5 text-amber-300'
+                          : 'border-white/5 bg-zinc-900/10 text-zinc-400 hover:bg-white/5 hover:text-zinc-200')
                   }`}
                 >
                   <div className="flex items-center justify-between font-mono text-[9px] text-zinc-500 font-medium mb-1 shrink-0">
@@ -1047,6 +1063,12 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
             })
           )}
         </div>
+
+        {/* Floating page number indicator */}
+        <div className="absolute bottom-6 right-6 z-10 px-3 py-1.5 rounded-xl bg-zinc-950/85 border border-white/10 text-[10px] font-mono font-semibold tracking-wider text-zinc-300 shadow-2xl backdrop-blur-md pointer-events-none select-none">
+          {currentPage} / {numPages || '-'}
+        </div>
+
       </div>
     </div>
   );
