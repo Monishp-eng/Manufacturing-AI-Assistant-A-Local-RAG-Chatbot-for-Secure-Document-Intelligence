@@ -550,7 +550,7 @@ const handleFocusSource = (messageId, sourceIndex) => {
                     <button
                       key={suggestion.title}
                       onClick={() => handleQuery(suggestion.prompt)}
-                      className="group flex flex-col rounded-xl border border-white/5 bg-zinc-900/20 p-4 text-left transition-all duration-300 hover:border-blue-500/10 hover:bg-zinc-800/25"
+                      className="group flex flex-col rounded-xl border border-white/5 bg-zinc-900/20 p-4 text-left transition-all duration-300 hover:scale-[1.02] hover:-translate-y-0.5 hover:border-blue-500/20 hover:bg-zinc-900/40 hover:shadow-[0_8px_30px_rgba(0,0,0,0.35),_0_0_20px_rgba(59,130,246,0.06)] active:scale-[0.99]"
                     >
                       <span className="text-xs font-semibold text-zinc-300 group-hover:text-blue-400 transition-colors">
                         {suggestion.title}
@@ -664,7 +664,7 @@ const handleFocusSource = (messageId, sourceIndex) => {
                   <div
                     key={document.id}
                     onClick={() => openDocumentPreview(document, 1)}
-                    className="relative shrink-0 flex items-center gap-2.5 rounded-lg border border-white/5 bg-zinc-900/40 px-2.5 py-1.5 text-left cursor-pointer hover:border-white/10 hover:bg-zinc-800/40 transition group max-w-[200px]"
+                    className="relative shrink-0 flex items-center gap-2.5 rounded-lg border border-white/5 bg-zinc-900/40 px-2.5 py-1.5 text-left cursor-pointer hover:scale-[1.02] hover:-translate-y-0.5 hover:border-white/10 hover:bg-zinc-800/40 active:scale-[0.98] transition group max-w-[200px]"
                   >
                     <span className="shrink-0 text-zinc-500 group-hover:text-blue-400 transition-colors">📄</span>
                     <span className="truncate text-xs text-zinc-300 font-medium select-none pr-4">{document.name}</span>
@@ -707,7 +707,7 @@ const handleFocusSource = (messageId, sourceIndex) => {
                 type="button"
                 onClick={() => !uploading && fileInputRef.current?.click()}
                 disabled={uploading || loading}
-                className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-800/40 border border-white/10 text-zinc-200 hover:text-white transition disabled:opacity-20 shadow-inner"
+                className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-800/40 border border-white/10 text-zinc-200 hover:text-white hover:bg-zinc-700/60 hover:scale-105 active:scale-95 transition disabled:scale-100 disabled:opacity-20 shadow-inner"
                 title="Attach document (PDF)"
               >
                 <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -757,7 +757,7 @@ const handleFocusSource = (messageId, sourceIndex) => {
                 <button
                   type="submit"
                   disabled={uploading || !input.trim()}
-                  className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 text-white shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 hover:scale-105 active:scale-95 text-white shadow-lg transition-all duration-200 disabled:scale-100 disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Send query"
                 >
                   <svg className="h-5 w-5 transform rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor">

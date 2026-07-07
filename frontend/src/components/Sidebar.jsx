@@ -100,10 +100,10 @@ export function Sidebar({ isOpen, toggleSidebar, connected }) {
       <div
         key={session.session_id}
         onClick={() => !isEditing && selectSession(session.session_id)}
-        className={`group relative flex cursor-pointer flex-col rounded-xl px-3 py-3 transition-all duration-200 border ${
+        className={`group relative flex cursor-pointer flex-col rounded-xl px-3 py-3 transition-all duration-300 border hover:scale-[1.01] hover:-translate-y-[0.5px] active:scale-[0.99] ${
           isActive
-            ? 'border-white/5 bg-zinc-800/40 text-white shadow-xl backdrop-blur-md'
-            : 'border-transparent text-zinc-400 hover:bg-zinc-900/35 hover:text-zinc-200'
+            ? 'border-blue-500/10 bg-blue-500/5 text-white shadow-xl shadow-blue-500/[0.02] backdrop-blur-md'
+            : 'border-transparent text-zinc-400 hover:border-white/5 hover:bg-zinc-900/35 hover:text-zinc-200'
         }`}
       >
         <div className="flex min-w-0 items-center justify-between gap-2">
@@ -207,7 +207,7 @@ export function Sidebar({ isOpen, toggleSidebar, connected }) {
         <div className="space-y-3 px-4 py-4">
           <button
             onClick={handleCreateChat}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/5 bg-zinc-900/60 hover:bg-zinc-800 text-xs font-medium text-zinc-200 shadow-md transition-all hover:scale-[1.01] active:scale-[0.99]"
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/5 bg-zinc-900/60 hover:bg-zinc-850 hover:border-blue-500/20 hover:text-white hover:shadow-[0_0_15px_rgba(59,130,246,0.15)] text-xs font-semibold text-zinc-200 shadow-md transition-all hover:scale-[1.01] active:scale-[0.99]"
           >
             <svg className="h-3.5 w-3.5 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
@@ -215,7 +215,7 @@ export function Sidebar({ isOpen, toggleSidebar, connected }) {
             New conversation
           </button>
 
-          <label className="flex items-center gap-2.5 rounded-xl border border-white/5 bg-zinc-900/30 px-3 py-2 text-zinc-400 focus-within:border-blue-500/20 focus-within:bg-zinc-900/50 transition">
+          <label className="flex items-center gap-2.5 rounded-xl border border-white/5 bg-zinc-900/30 px-3 py-2 text-zinc-400 focus-within:border-blue-500/20 focus-within:bg-zinc-900/50 transition-all focus-within:shadow-[0_0_15px_rgba(59,130,246,0.05)]">
             <svg className="h-3.5 w-3.5 shrink-0 text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35m1.1-5.15a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z" />
             </svg>
