@@ -332,10 +332,39 @@ def _delete_session_vectors(session_id: str) -> None:
 def initialize_app_state() -> None:
     global _engine
     if _engine is None:
-        from backend.api.db import init_db
+        from backend.api.db import init_db, get_db_connection
+        import fitz
+        from pathlib import Path
         init_db()
         _engine = get_engine()
         logger.info("Local app state initialized")
+
+        # Retroactive Image Extraction Migration:
+        # Automatically extracts page images for any document uploaded before the image pipeline was created.
+        try:
+            extracted_images_dir = settings.DATA_DIR / "extracted_images"
+            extracted_images_dir.mkdir(parents=True, exist_ok=True)
+            with get_db_connection() as conn:
+                docs = conn.execute("SELECT id, file_path FROM documents WHERE status = 'COMPLETED'").fetchall()
+            for doc in docs:
+                doc_id = doc["id"]
+                file_path = Path(doc["file_path"])
+                if file_path.exists():
+                    existing = list(extracted_images_dir.glob(f"{doc_id}_*"))
+                    if not existing:
+                        logger.info("Extracting images retroactively for document: %s", doc_id)
+                        with fitz.open(file_path) as pdf_doc:
+                            for page_num, page in enumerate(pdf_doc, start=1):
+                                image_list = page.get_images(full=True)
+                                for img_idx, img in enumerate(image_list):
+                                    xref = img[0]
+                                    base_image = pdf_doc.extract_image(xref)
+                                    image_bytes = base_image["image"]
+                                    ext = base_image["ext"]
+                                    filename = f"{doc_id}_{page_num}_{img_idx}.{ext}"
+                                    (extracted_images_dir / filename).write_bytes(image_bytes)
+        except Exception as mig_exc:
+            logger.warning("Retroactive image extraction failed: %s", mig_exc)
 
 
 def _state_or_init():
