@@ -366,6 +366,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
 
     const handleTouchStart = (e) => {
       if (e.touches.length === 2) {
+        e.preventDefault(); // Stop native page pinch zoom from initiating
         addWheelListener();
         
         const dist = Math.hypot(
@@ -388,7 +389,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
 
     const handleTouchMove = (e) => {
       if (e.touches.length === 2 && touchStartDistRef.current > 0) {
-        e.preventDefault();
+        e.preventDefault(); // Stop native page pinch zoom
 
         // Handle panning
         const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
@@ -419,11 +420,16 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       removeWheelListener();
     };
 
+    const handleGestureStart = (e) => {
+      e.preventDefault(); // Lock iOS page scaling
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     container.addEventListener('touchstart', handleTouchStart, { passive: false });
     container.addEventListener('touchmove', handleTouchMove, { passive: false });
     container.addEventListener('touchend', handleTouchEnd);
+    document.addEventListener('gesturestart', handleGestureStart, { passive: false });
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
@@ -431,6 +437,7 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
       container.removeEventListener('touchstart', handleTouchStart);
       container.removeEventListener('touchmove', handleTouchMove);
       container.removeEventListener('touchend', handleTouchEnd);
+      document.removeEventListener('gesturestart', handleGestureStart);
       removeWheelListener();
     };
   }, []);
