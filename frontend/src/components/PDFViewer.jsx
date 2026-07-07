@@ -466,11 +466,22 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
         setPdf(loadedPdf);
         setNumPages(loadedPdf.numPages);
         
+        // Calculate and set initial auto-fit zoom based on container width
+        try {
+          const firstPage = await loadedPdf.getPage(1);
+          const viewport = firstPage.getViewport({ scale: 1 });
+          const containerWidth = containerRef.current ? containerRef.current.clientWidth - 48 : 600;
+          const initialZoom = Math.min(1.8, Math.max(0.4, containerWidth / viewport.width));
+          setZoom(initialZoom);
+        } catch (e) {
+          console.warn('Error setting initial zoom:', e);
+        }
+
         setTimeout(() => {
           if (active) {
             scrollToPage(initialPage || 1, true);
           }
-        }, 100);
+        }, 120);
       } catch (err) {
         console.error('Failed to load PDF bytes:', err);
       } finally {
@@ -664,8 +675,8 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   return (
     <div className="h-full w-full flex flex-col bg-[#070708] overflow-hidden text-zinc-300 relative select-none">
       
-      {/* Redesigned Premium Glassmorphic Toolbar */}
-      <div className="shrink-0 h-14 border-b border-white/5 bg-zinc-950/70 backdrop-blur-md px-4 flex items-center justify-between gap-4 z-20 shadow-md">
+      {/* Redesigned Premium Responsive Stacking Toolbar */}
+      <div className="shrink-0 min-h-14 border-b border-white/5 bg-zinc-950/70 backdrop-blur-md px-4 py-2 flex flex-wrap items-center justify-between gap-3 z-20 shadow-md">
         
         {/* Group A: Page controls */}
         <div className="flex items-center gap-1">
