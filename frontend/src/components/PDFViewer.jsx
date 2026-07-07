@@ -25,6 +25,68 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
   const containerRef = useRef(null);
   const renderTaskRef = useRef(null);
 
+  const zoomRef = useRef(zoom);
+  const touchStartDistRef = useRef(0);
+  const touchStartZoomRef = useRef(1.15);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  // Handle pinch-to-zoom and wheel-to-zoom (Ctrl + scroll)
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e) => {
+      if (e.ctrlKey) {
+        e.preventDefault();
+        const delta = -e.deltaY * 0.005;
+        setZoom((z) => Math.min(3.0, Math.max(0.5, z + delta)));
+      }
+    };
+
+    const handleTouchStart = (e) => {
+      if (e.touches.length === 2) {
+        const dist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        touchStartDistRef.current = dist;
+        touchStartZoomRef.current = zoomRef.current;
+      }
+    };
+
+    const handleTouchMove = (e) => {
+      if (e.touches.length === 2 && touchStartDistRef.current > 0) {
+        e.preventDefault();
+        const dist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        const factor = dist / touchStartDistRef.current;
+        const newZoom = touchStartZoomRef.current * factor;
+        setZoom(Math.min(3.0, Math.max(0.5, newZoom)));
+      }
+    };
+
+    const handleTouchEnd = () => {
+      touchStartDistRef.current = 0;
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    container.addEventListener('touchstart', handleTouchStart, { passive: false });
+    container.addEventListener('touchmove', handleTouchMove, { passive: false });
+    container.addEventListener('touchend', handleTouchEnd);
+
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', handleTouchEnd);
+    };
+  }, []);
+
   // Parse direct ArrayBuffer to prevent CORS sandbox issues in browsers
   useEffect(() => {
     if (!pdfUrl) return;
@@ -322,31 +384,9 @@ export function PDFViewer({ pdfUrl, initialPage = 1 }) {
           )}
         </form>
 
-        {/* Zoom Controls */}
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setZoom((z) => Math.max(0.5, z - 0.15))}
-            className="p-1 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition"
-            title="Zoom Out"
-          >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M20 12H4" />
-            </svg>
-          </button>
-          
-          <span className="text-[10px] text-zinc-500 font-mono w-10 text-center shrink-0">
-            {Math.round(zoom * 100)}%
-          </span>
-
-          <button
-            onClick={() => setZoom((z) => Math.min(2.5, z + 0.15))}
-            className="p-1 rounded text-zinc-500 hover:text-white hover:bg-white/5 transition"
-            title="Zoom In"
-          >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
-            </svg>
-          </button>
+        {/* Pinch-to-zoom indicator tip */}
+        <div className="hidden sm:flex items-center gap-1.5 text-[9px] uppercase tracking-wider font-semibold text-zinc-500 font-mono select-none bg-zinc-900/40 px-2.5 py-1 rounded-lg border border-white/5">
+          <span>Pinch / Ctrl + Scroll to Zoom</span>
         </div>
       </div>
 
