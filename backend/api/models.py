@@ -83,6 +83,7 @@ class SourceCitation(BaseModel):
     document_id: Optional[str] = None
     section_title: Optional[str] = None
     procedure_type: Optional[str] = None
+    images: Optional[List[str]] = None
 
 
 class QueryResponse(BaseModel):

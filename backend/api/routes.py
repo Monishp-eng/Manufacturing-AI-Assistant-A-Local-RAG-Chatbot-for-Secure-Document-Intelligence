@@ -1143,8 +1143,18 @@ async def query_session_stream(session_id: str, request: QueryRequest) -> Stream
 
             if final_metadata:
                 # Format final citations and metadata
-                sources = [
-                    {
+                sources = []
+                extracted_images_dir = settings.DATA_DIR / "extracted_images"
+                for src in final_metadata.get("sources", []):
+                    doc_id = src.get("document_id")
+                    page_num = src.get("page")
+                    page_images = []
+                    if doc_id and page_num:
+                        prefix = f"{doc_id}_{page_num}_"
+                        if extracted_images_dir.exists():
+                            for f in extracted_images_dir.glob(f"{prefix}*"):
+                                page_images.append(f"/extracted-image/{f.name}")
+                    sources.append({
                         "document": src.get("document", "Unknown"),
                         "page": src.get("page"),
                         "chunk_index": int(src.get("chunk_index", 0)),
@@ -1152,9 +1162,8 @@ async def query_session_stream(session_id: str, request: QueryRequest) -> Stream
                         "document_id": src.get("document_id"),
                         "section_title": src.get("section_title"),
                         "procedure_type": src.get("procedure_type"),
-                    }
-                    for src in final_metadata.get("sources", [])
-                ]
+                        "images": page_images,
+                    })
 
                 # Record dialogue to session store
                 _session_store.add_message(session_id, "user", query)
@@ -1276,18 +1285,29 @@ async def voice_query(
         _session_store.add_message(session_id, "user", transcript)
 
     # Sources come from RAG only; safety intent sets empty sources.
-    sources = [
-        SourceCitation(
-            document=src.get("document", "Unknown"),
-            page=src.get("page"),
-            chunk_index=int(src.get("chunk_index", 0)),
-            excerpt=src.get("excerpt"),
-            document_id=src.get("document_id"),
-            section_title=src.get("section_title"),
-            procedure_type=src.get("procedure_type"),
+    sources = []
+    extracted_images_dir = settings.DATA_DIR / "extracted_images"
+    for src in (voice_result.sources or []):
+        doc_id = src.get("document_id")
+        page_num = src.get("page")
+        page_images = []
+        if doc_id and page_num:
+            prefix = f"{doc_id}_{page_num}_"
+            if extracted_images_dir.exists():
+                for f in extracted_images_dir.glob(f"{prefix}*"):
+                    page_images.append(f"/extracted-image/{f.name}")
+        sources.append(
+            SourceCitation(
+                document=src.get("document", "Unknown"),
+                page=src.get("page"),
+                chunk_index=int(src.get("chunk_index", 0)),
+                excerpt=src.get("excerpt"),
+                document_id=src.get("document_id"),
+                section_title=src.get("section_title"),
+                procedure_type=src.get("procedure_type"),
+                images=page_images,
+            )
         )
-        for src in (voice_result.sources or [])
-    ]
 
     if voice_result.answer:
         _session_store.add_message(
@@ -1341,4 +1361,14 @@ async def get_document_page_image(document_id: str, page_number: int):
         if isinstance(exc, HTTPException):
             raise exc
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/extracted-image/{filename}")
+async def get_extracted_image(filename: str):
+    """Serve raw images extracted from PDF pages during ingestion."""
+    from fastapi.responses import FileResponse
+    file_path = settings.DATA_DIR / "extracted_images" / filename
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Image not found.")
+    return FileResponse(file_path)
 

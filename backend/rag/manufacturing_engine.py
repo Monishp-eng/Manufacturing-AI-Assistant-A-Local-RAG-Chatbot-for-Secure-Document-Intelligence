@@ -331,6 +331,25 @@ class LocalRAGEngine:
         if not chunks:
             raise ValueError("No readable content found in the uploaded PDF")
 
+        # Extract and save raw raster images from PDF pages
+        try:
+            import fitz
+            extracted_images_dir = settings.DATA_DIR / "extracted_images"
+            extracted_images_dir.mkdir(parents=True, exist_ok=True)
+            with fitz.open(path) as doc:
+                for page_number, page in enumerate(doc, start=1):
+                    image_list = page.get_images(full=True)
+                    for img_idx, img in enumerate(image_list):
+                        xref = img[0]
+                        base_image = doc.extract_image(xref)
+                        image_bytes = base_image["image"]
+                        ext = base_image["ext"]
+                        if document_id:
+                            filename = f"{document_id}_{page_number}_{img_idx}.{ext}"
+                            (extracted_images_dir / filename).write_bytes(image_bytes)
+        except Exception as img_exc:
+            logger.warning("Failed to extract page images during ingestion: %s", img_exc)
+
         for chunk in chunks:
             if session_id:
                 chunk.metadata["session_id"] = session_id

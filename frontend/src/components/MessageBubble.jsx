@@ -237,69 +237,59 @@ export function MessageBubble({ message, onFocusSource, onRegenerate }) {
             )}
           </div>
 
-          {/* Citations Dock */}
-          {!isUser && citations.length > 0 && (
-            <div className="space-y-2 pt-1.5">
-              <div className="flex flex-wrap gap-2 animate-fade-up">
-                {citations.map((cit, idx) => {
-                  const isPreviewing = openPreviewIdx === idx;
-                  return (
-                    <div key={idx} className="flex items-center gap-1.5 bg-zinc-900/35 border border-white/5 rounded-lg px-2.5 py-1 shadow-sm transition hover:border-white/10">
-                      <button
-                        id={`citation-${message.id}-${idx}`}
-                        onClick={() => onFocusSource(message.id, idx)}
-                        className="flex items-center gap-1.5 text-[10px] text-zinc-400 hover:text-white transition"
-                      >
-                        <span className="shrink-0 text-[8px] font-bold text-blue-400">[{idx + 1}]</span>
-                        <span className="truncate font-medium max-w-[120px]">{cit.document || 'Document.pdf'}</span>
-                        <span className="shrink-0 text-zinc-500 font-mono">p.{cit.page || 1}</span>
-                      </button>
-                      {cit.document_id && (
-                        <button
-                          type="button"
-                          onClick={() => setOpenPreviewIdx(isPreviewing ? null : idx)}
-                          className={`p-0.5 rounded text-[8px] font-semibold flex items-center gap-0.5 transition ${
-                            isPreviewing
-                              ? 'bg-blue-500/20 text-blue-300'
-                              : 'bg-zinc-800 text-zinc-500 hover:text-zinc-300'
-                          }`}
-                          title="Toggle page preview image"
-                        >
-                          📷 {isPreviewing ? 'Hide' : 'Show'}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {openPreviewIdx !== null && citations[openPreviewIdx] && (
-                (() => {
-                  const cit = citations[openPreviewIdx];
-                  const imgUrl = toApiUrl(`/document/${cit.document_id}/page/${cit.page || 1}/image`);
-                  return (
-                    <div className="mt-2 p-2 rounded-xl border border-white/5 bg-zinc-950/60 max-w-md animate-fade-up">
-                      <div className="flex items-center justify-between mb-1.5 px-1">
-                        <span className="text-[10px] font-mono text-zinc-500">Previewing {cit.document} (Page {cit.page || 1})</span>
-                        <button
-                          onClick={() => setOpenPreviewIdx(null)}
-                          className="text-[10px] text-zinc-500 hover:text-zinc-300 font-mono"
-                        >
-                          Close ×
-                        </button>
-                      </div>
-                      <div className="relative rounded-lg overflow-hidden border border-white/5 bg-zinc-900/25 flex justify-center">
+          {/* Automatically render page-extracted images inline inside the assistant bubble */}
+          {!isUser && Array.isArray(message.sources) && (
+            (() => {
+              const allImages = [];
+              message.sources.forEach(src => {
+                if (Array.isArray(src.images)) {
+                  src.images.forEach(imgUrl => {
+                    if (!allImages.includes(imgUrl)) {
+                      allImages.push({
+                        url: imgUrl,
+                        doc: src.document,
+                        page: src.page
+                      });
+                    }
+                  });
+                }
+              });
+              if (allImages.length === 0) return null;
+              return (
+                <div className="my-4 space-y-3">
+                  {allImages.map((img, idx) => (
+                    <div key={idx} className="rounded-xl border border-white/5 bg-zinc-950/40 p-2.5 max-w-md animate-fade-up">
+                      <span className="text-[10px] font-mono text-zinc-500 mb-1.5 block">Extracted Diagram from {img.doc} (Page {img.page})</span>
+                      <div className="rounded-lg overflow-hidden border border-white/5 bg-zinc-900/10 flex justify-center">
                         <img
-                          src={imgUrl}
-                          alt={`Page ${cit.page || 1} of ${cit.document}`}
-                          className="max-h-[300px] object-contain w-auto select-none pointer-events-none rounded"
+                          src={toApiUrl(img.url)}
+                          alt={`Extracted diagram on page ${img.page}`}
+                          className="max-h-[220px] object-contain w-auto select-none rounded"
                           loading="lazy"
                         />
                       </div>
                     </div>
-                  );
-                })()
-              )}
+                  ))}
+                </div>
+              );
+            })()
+          )}
+
+          {/* Citations Dock */}
+          {!isUser && citations.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1.5 animate-fade-up">
+              {citations.map((cit, idx) => (
+                <button
+                  key={idx}
+                  id={`citation-${message.id}-${idx}`}
+                  onClick={() => onFocusSource(message.id, idx)}
+                  className="flex items-center gap-1.5 rounded-lg border border-white/5 bg-zinc-900/35 px-2.5 py-1 text-[10px] text-zinc-400 hover:border-blue-500/10 hover:bg-zinc-800/45 hover:text-white transition shadow-sm max-w-[200px]"
+                >
+                  <span className="shrink-0 text-[8px] font-bold text-blue-400">[{idx + 1}]</span>
+                  <span className="truncate font-medium">{cit.document || 'Document.pdf'}</span>
+                  <span className="shrink-0 text-zinc-500 font-mono">p.{cit.page || 1}</span>
+                </button>
+              ))}
             </div>
           )}
 
